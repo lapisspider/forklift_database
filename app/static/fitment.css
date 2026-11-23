@@ -264,6 +264,22 @@
 .record-table .serial { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .record-table tr.is-superseded td { color: var(--muted); text-decoration: line-through; }
 
+/* A part number is an identifier, not prose. The global `a` rule underlines
+   every link in semi-transparent red at a 3px offset, which under a monospace
+   SKU in a dense table reads as a spellchecker marking it misspelled. The kit
+   cards already opt out (.kit-card__sku, .fit-card__sku a); this table never
+   did. Hover still underlines, so the link is not hiding -- it just stops
+   shouting "typo" at a column of correct part numbers. */
+.record-table a { color: var(--ink-light); text-decoration: none; }
+.record-table a:hover {
+  color: var(--red-hover);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+/* The struck-through row must not also strike its Restore button. */
+.record-table tr.is-superseded td button { text-decoration: none; }
+
 /* Two more nav items (Kits, Find a kit, Records) tighten the header. Keep each
    label whole: "Find a kit" broken over three lines is worse than a nav that
    wraps as a whole. */

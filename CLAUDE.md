@@ -354,10 +354,10 @@ sheet wrote) and the sheet's own wording (`GP40-50K`, which names itself).
 
 | Route | What it answers |
 |---|---|
-| `GET /` → **Kits tab** | every kit, grouped by the **truck's** OEM — a kit fitting several makes appears under all of them. `?kitq=` filters (substring of part number, kit name, truck OEM or model expression, or a single truck inside a stated range -- `GP40K` finds the `GP40-50K` kits) and `?kitsort=` orders; the header is the same filter box + sort dropdown the Forklifts tab has, and carries that tab's `q`/`sort` as hidden fields so neither filter resets the other. The dropdown lists only truck manufacturer and part number until an order record exists: `recent`, `installs` and `attention` all sort on `serial_record` data, and with the table empty they rendered **byte-identical to `sku`** (measured), so they were dead controls that looked live. They are still in `kit_view.SORTS` and honoured by `?kitsort=`, and the attention banner links to `attention`; do not put them back in the dropdown without re-checking that they differ. **Kits is the default tab**; `#forklifts` opens the catalog. There is one kit list, in this tab — `/kits` is a 307 to `/#kits` for old links. |
+| `GET /` → **Kits tab** | every kit, grouped by the **truck's** OEM — a kit fitting several makes appears under all of them. `?kitq=` filters (substring of part number, kit name, truck OEM or model expression, or a single truck inside a stated range -- `GP40K` finds the `GP40-50K` kits), `?kitoem=` narrows to one truck manufacturer, and `?kitsort=` orders; the header is the same filter box + sort dropdown the Forklifts tab has, and carries that tab's `q`/`sort` as hidden fields so neither filter resets the other. The manufacturer dropdown's options are built from the **unfiltered** rows -- built from the filtered ones, picking Hyster would leave Hyster as the only option with no way back -- and an unknown `kitoem` falls back to all rather than rendering an empty page. Selecting one also narrows the **grouping**: `grouped_by_oem` lists a kit under every OEM it fits, so without that, asking for Hyster puts Yale groups back on screen. `kit_view.NO_FITMENT` is offered as an option of its own, because those 15 kits are the ones that need work. The dropdown lists only truck manufacturer and part number until an order record exists: `recent`, `installs` and `attention` all sort on `serial_record` data, and with the table empty they rendered **byte-identical to `sku`** (measured), so they were dead controls that looked live. They are still in `kit_view.SORTS` and honoured by `?kitsort=`, and the attention banner links to `attention`; do not put them back in the dropdown without re-checking that they differ. **Kits is the default tab**; `#forklifts` opens the catalog. There is one kit list, in this tab — `/kits` is a 307 to `/#kits` for old links. |
 | `GET /kit/{kid}` | one kit: documented and observed rules **side by side, never merged**, plus the order records behind them and any superseded ones. |
 | `GET,POST /fit` | the salesperson's `(OEM, model, serial)` lookup. GET so a result is a shareable link; POST is the same thing over HTMX. |
-| `GET /records`, `POST /record` | order records, and the form for typing one in. `POST /record/{rid}/supersede` retires a record **without deleting it** — the ranges are rebuilt from these rows, so a delete would rewrite history. Both writes rerun the derivation immediately rather than leaving the kit pages stale. Editor-gated (`/record` is added to `_needs_editor`). |
+| `GET /records`, `POST /record` | order records, and the form for typing one in. `POST /record/{rid}/supersede` retires a record **without deleting it** — the ranges are rebuilt from these rows, so a delete would rewrite history. `POST /record/{rid}/restore` undoes that: because a supersede was never a delete, the row kept its data, so restoring is a status change plus a re-derive with nothing to reconstruct (it clears `superseded_by_id` too). All three writes rerun the derivation immediately rather than leaving the kit pages stale. Editor-gated (`/record` is added to `_needs_editor`). |
 
 `app/kit_view.py` assembles both shapes; it sits apart from `app/fitment.py`
 because it reads `app/fitment_derive.py`, which reads `fitment` — a view helper
@@ -379,6 +379,13 @@ Two wording traps, both already hit:
 - The fit card shows the rule's **origin**, not its whole `source_note`. The
   provenance sentence is internal and belongs on the kit's own page, not in
   front of a customer.
+
+One styling trap: **the global `a` rule underlines every link in
+semi-transparent red** (`style.css`, and deliberately so -- red was doing six
+jobs at once). Under a monospace part number in a dense table that reads as a
+spellchecker marking it misspelled, so `.kit-card__sku`, `.fit-card__sku a` and
+`.record-table a` each opt out. A new surface listing part numbers needs the
+same opt-out.
 
 And one shape trap: **one card per kit, not per rule.** A kit routinely has two
 rules naming one truck — the documented bound and the observed one that reaches

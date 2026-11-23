@@ -27,6 +27,11 @@ from sqlalchemy.orm import Session
 from . import fitment, fitment_derive
 from .models import Kit, KitFitment, SerialRecord
 
+# The bucket a kit falls into when its `Fits:` line is missing or unreadable.
+# Named once because the dropdown offers it and `grouped_by_oem` builds it, and
+# a typo in either would make the option select nothing.
+NO_FITMENT = "(no fitment on record)"
+
 # Kit-list sorts. The default is by the OEM of the truck, because a salesperson
 # arrives knowing the truck's brand and not the kit's.
 SORTS = {
@@ -172,6 +177,34 @@ def search(rows: list[KitSummary], q: str) -> list[KitSummary]:
     return out
 
 
+def oem_options(rows: list[KitSummary]) -> list[str]:
+    """Every truck manufacturer the kits name, for the dropdown.
+
+    Built from the UNFILTERED rows on purpose: if it were built from the
+    filtered ones, picking Hyster would leave Hyster as the only option and
+    there would be no way back to the full list.
+    """
+    oems = {oem for s in rows for oem in s.oems}
+    out = sorted(oems)
+    if any(not s.oems for s in rows):
+        out.append(NO_FITMENT)
+    return out
+
+
+def by_oem(rows: list[KitSummary], oem: str) -> list[KitSummary]:
+    """Kits fitting one manufacturer's trucks. An empty `oem` means all of them.
+
+    A kit fitting several makes passes under each of them, which is the same
+    rule `grouped_by_oem` follows -- the dropdown narrows the page to one
+    manufacturer, it does not claim the kit fits nothing else.
+    """
+    if not oem:
+        return rows
+    if oem == NO_FITMENT:
+        return [s for s in rows if not s.oems]
+    return [s for s in rows if oem in s.oems]
+
+
 def grouped_by_oem(rows: list[KitSummary]) -> dict[str, list[KitSummary]]:
     """The default view: a kit appears under EVERY OEM it fits, not just the
     first. Kits with no readable fitment go under a bucket of their own rather
@@ -179,7 +212,7 @@ def grouped_by_oem(rows: list[KitSummary]) -> dict[str, list[KitSummary]]:
     """
     out: dict[str, list[KitSummary]] = {}
     for s in rows:
-        for oem in (s.oems or ["(no fitment on record)"]):
+        for oem in (s.oems or [NO_FITMENT]):
             out.setdefault(oem, []).append(s)
     return dict(sorted(out.items(),
                        key=lambda kv: (kv[0].startswith("("), kv[0])))

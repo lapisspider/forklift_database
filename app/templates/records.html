@@ -98,7 +98,13 @@
                   onsubmit="return confirm('Supersede this record? It stays on file but stops counting towards any serial range.');">
               <button type="submit">Supersede</button>
             </form>
-            {% else %}<span class="muted">—</span>{% endif %}
+            {% else %}
+            {# Reversible because a supersede is not a delete: the row kept its
+               data, so putting it back is a status change, not a rebuild. #}
+            <form method="post" action="/record/{{ r.id }}/restore">
+              <button type="submit" class="subtle">Restore</button>
+            </form>
+            {% endif %}
           </td>
           {% endif %}
         </tr>

@@ -18,8 +18,8 @@
       <div class="section-head__id">
         <h2>Kit database</h2>
         <p class="section-head__count">
-          {{ kit_rows|length }} kit{{ 's' if kit_rows|length != 1 }}{% if kitq %} matching &ldquo;{{ kitq }}&rdquo;{% endif %}, grouped by
-          the manufacturer of the truck they fit
+          {{ kit_rows|length }} kit{{ 's' if kit_rows|length != 1 }}{% if kitq %} matching &ldquo;{{ kitq }}&rdquo;{% endif %}{% if kitoem %} fitting {{ kitoem }} trucks{% endif %}{% if not kitoem %}, grouped by
+          the manufacturer of the truck they fit{% endif %}
         </p>
       </div>
       {# Same band as the Forklifts tab, but it swaps instead of navigating:
@@ -37,7 +37,16 @@
             hx-indicator="#kit-busy">
         <input type="hidden" name="q" value="{{ q }}">
         <input type="hidden" name="sort" value="{{ sort }}">
-        <input type="text" name="kitq" value="{{ kitq }}" placeholder="Filter by part number, truck model or OEM" aria-label="Filter the kits">
+        <select name="kitoem" aria-label="Truck manufacturer"
+                hx-get="/kits/list" hx-target="#kit-list" hx-swap="innerHTML"
+                hx-include="closest form" hx-trigger="change"
+                hx-indicator="#kit-busy">
+          <option value="">All manufacturers</option>
+          {% for oem in kitoems %}
+          <option value="{{ oem }}" {% if kitoem == oem %}selected{% endif %}>{{ oem }}</option>
+          {% endfor %}
+        </select>
+        <input type="text" name="kitq" value="{{ kitq }}" placeholder="Filter by part number or truck model" aria-label="Filter the kits">
         <select name="kitsort" aria-label="Sort order"
                 hx-get="/kits/list" hx-target="#kit-list" hx-swap="innerHTML"
                 hx-include="closest form" hx-trigger="change"
@@ -59,7 +68,7 @@
         <li>
           <strong>{{ needs_attention }}</strong> kit{{ 's' if needs_attention != 1 }}
           need{{ '' if needs_attention != 1 else 's' }} a look —
-          <a href="/?q={{ q|urlencode }}&amp;sort={{ sort }}&amp;kitsort=attention#kits">show them</a>.
+          <a href="/?q={{ q|urlencode }}&amp;sort={{ sort }}&amp;kitoem={{ kitoem|urlencode }}&amp;kitsort=attention#kits">show them</a>.
         </li>
         {% endif %}
         {% if unlinked %}
@@ -111,7 +120,12 @@
     {% endmacro %}
 
     {% if not kit_rows %}
-      <p class="muted">No kits match &ldquo;{{ kitq }}&rdquo;. Try a part number, an OEM, or a truck model such as GP40K.</p>
+      <p class="muted">No kits match
+        {%- if kitq %} &ldquo;{{ kitq }}&rdquo;{% endif %}
+        {%- if kitq and kitoem %} under{% endif %}
+        {%- if kitoem %} {{ kitoem }}{% endif %}.
+        Try a part number, or a truck model such as GP40K{% if kitoem %}, or set the
+        manufacturer back to &ldquo;All manufacturers&rdquo;{% endif %}.</p>
     {% elif kitsort == 'oem' %}
       {% for oem, group in kit_groups.items() %}
       <div class="oem-group">

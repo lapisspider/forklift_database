@@ -136,14 +136,15 @@ SORTS = {
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, q: str = "", sort: str = "oem",
-          kitsort: str = "oem", kitq: str = "", db: Session = Depends(get_db)):
+          kitsort: str = "oem", kitq: str = "", kitoem: str = "",
+          db: Session = Depends(get_db)):
     # Full forklift list for the "add kit" picker (unaffected by the filter).
     all_forklifts = db.query(Forklift).order_by(Forklift.manufacturer, Forklift.model).all()
     return templates.TemplateResponse(
         request, "index.html",
         _ctx(request, all_forklifts=all_forklifts,
              **_forklift_context(db, q, sort),
-             **_kit_context(db, kitq, kitsort)),
+             **_kit_context(db, kitq, kitsort, kitoem)),
     )
 
 
@@ -191,7 +192,7 @@ def forklift_list_partial(request: Request, q: str = "", sort: str = "oem",
     )
 
 
-def _kit_context(db: Session, kitq: str, kitsort: str) -> dict:
+def _kit_context(db: Session, kitq: str, kitsort: str, kitoem: str = "") -> dict:
     """Everything the Kits tab renders, for the page and for the HTMX partial.
 
     Shared so the two cannot drift: the partial has to produce exactly what a
@@ -203,7 +204,13 @@ def _kit_context(db: Session, kitq: str, kitsort: str) -> dict:
     # Grouped by the TRUCK's OEM, because a salesperson arrives knowing the
     # brand of the machine in front of them.
     all_kit_rows = kit_view.kit_summaries(db, kitsort)
-    kit_rows = kit_view.search(all_kit_rows, kitq)
+    # The dropdown's options come from the unfiltered rows; a stale `kitoem`
+    # (a manufacturer no kit names any more) falls back to all of them rather
+    # than rendering an empty page with no way out.
+    kitoems = kit_view.oem_options(all_kit_rows)
+    if kitoem and kitoem not in kitoems:
+        kitoem = ""
+    kit_rows = kit_view.by_oem(kit_view.search(all_kit_rows, kitq), kitoem)
     # The three sorts that read order records are identical to "sku" until a
     # record exists, so they stay out of the dropdown until one does. They are
     # still honoured here, and the attention banner links to kitsort=attention.
@@ -216,10 +223,17 @@ def _kit_context(db: Session, kitq: str, kitsort: str) -> dict:
                 .count())
     return {
         "kit_rows": kit_rows,
-        "kit_groups": kit_view.grouped_by_oem(kit_rows) if kitsort == "oem" else {},
+        # Narrowed to the chosen manufacturer: `grouped_by_oem` lists a kit
+        # under every OEM it fits, which would put Yale groups back on screen
+        # after you asked for Hyster.
+        "kit_groups": ({k: v for k, v in kit_view.grouped_by_oem(kit_rows).items()
+                        if not kitoem or k == kitoem}
+                       if kitsort == "oem" else {}),
         "kitsort": kitsort,
         "kitsorts": kitsorts,
         "kitq": kitq,
+        "kitoem": kitoem,
+        "kitoems": kitoems,
         "unlinked": unlinked,
         "needs_attention": sum(1 for r in all_kit_rows if r.attention),
     }
@@ -227,7 +241,7 @@ def _kit_context(db: Session, kitq: str, kitsort: str) -> dict:
 
 @app.get("/kits/list", response_class=HTMLResponse)
 def kit_list_partial(request: Request, kitq: str = "", kitsort: str = "oem",
-                     db: Session = Depends(get_db)):
+                     kitoem: str = "", db: Session = Depends(get_db)):
     """Just the Kits tab's body, for the filter to swap in place.
 
     The filter used to submit a GET and reload the whole page, which put the
@@ -238,7 +252,7 @@ def kit_list_partial(request: Request, kitq: str = "", kitsort: str = "oem",
     """
     return templates.TemplateResponse(
         request, "partials/kit_list.html",
-        _ctx(request, oob=True, **_kit_context(db, kitq, kitsort)),
+        _ctx(request, oob=True, **_kit_context(db, kitq, kitsort, kitoem)),
     )
 
 
@@ -583,6 +597,28 @@ def supersede_record(rid: int, request: Request, db: Session = Depends(get_db)):
     if not rec:
         raise HTTPException(404, "Record not found")
     rec.status = "superseded"
+    db.commit()
+    fitment_derive.apply(db)
+    return RedirectResponse(url="/records", status_code=303)
+
+
+@app.post("/record/{rid}/restore")
+def restore_record(rid: int, request: Request, db: Session = Depends(get_db)):
+    """Undo a supersede: the record counts again.
+
+    Superseding is reversible precisely because it is not a delete -- the row
+    kept all its data, so putting it back is a status change and a re-derive,
+    with nothing to reconstruct. `superseded_by_id` is cleared too: a record
+    that is active again is not standing behind a replacement.
+    """
+    rec = db.get(SerialRecord, rid)
+    if not rec:
+        raise HTTPException(404, "Record not found")
+    if rec.status == "active":
+        # Already active -- nothing to undo, and re-deriving would be noise.
+        return RedirectResponse(url="/records", status_code=303)
+    rec.status = "active"
+    rec.superseded_by_id = None
     db.commit()
     fitment_derive.apply(db)
     return RedirectResponse(url="/records", status_code=303)

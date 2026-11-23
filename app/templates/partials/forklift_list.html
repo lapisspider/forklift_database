@@ -26,6 +26,7 @@
         {# The Kits tab's filter and sort ride along, same reason as there. #}
         <input type="hidden" name="kitq" value="{{ kitq }}">
         <input type="hidden" name="kitsort" value="{{ kitsort }}">
+        <input type="hidden" name="kitoem" value="{{ kitoem }}">
         <input type="text" name="q" value="{{ q }}" placeholder="Filter by OEM, series, model or serial" aria-label="Filter the database">
         <select name="sort" aria-label="Sort order"
                 hx-get="/forklifts/list" hx-target="#forklift-list" hx-swap="innerHTML"
