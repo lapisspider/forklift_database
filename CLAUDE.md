@@ -322,8 +322,26 @@ A kit with nothing on record gets `always` — the sheet's own claim, no more.
 .venv/Scripts/python.exe import_serials.py --derive-only       # rebuild ranges only
 ```
 
-`app/serial_intake.py` holds the parsing and validation (not the script) so the
-CSV path and a future web form cannot disagree about them. Headers are matched
+There is also a **web importer at `/import`, admin only** (`_needs_admin`
+matches the `/import` prefix, so editors are refused too — the editor gate is
+not consulted once the admin gate claims a path). It is a thin door onto the
+same module: paste a sheet or choose a file, see a judged preview, then
+confirm. Three things about it are deliberate:
+
+- **The preview writes nothing, and the commit re-parses the text** rather than
+  carrying parsed rows over. Nothing is stashed server-side between the two
+  requests, and the duplicate check runs again against the database as it
+  stands at that moment, so a record added in between is still caught.
+- **The text rides the confirm step in a `<textarea hidden>`, not an
+  `<input type=hidden>`.** An input's `value` attribute does not carry newlines
+  reliably, and this is a whole sheet.
+- **The delimiter is sniffed off the header line only** (`sniff_delimiter`).
+  Excel and Google Sheets copy as tab-separated, so a paste is usually TSV.
+  Counting delimiters over the whole text would read `Dallas, TX` — a location
+  we expect — as a column break and misread the sheet.
+
+`app/serial_intake.py` holds the parsing and validation (not the script, not
+the web form) so no path can disagree about them. Headers are matched
 **by meaning, not position** — `Order No`, `Truck Make`, `Model Number`,
 `Serial Number`, `Site` and about thirty other spellings all land on the right
 field, so order management's own export should work unchanged. Required: part
@@ -398,6 +416,7 @@ sheet wrote) and the sheet's own wording (`GP40-50K`, which names itself).
 | `GET /` → **Kits tab** | every kit, grouped by the **truck's** OEM — a kit fitting several makes appears under all of them. `?kitq=` filters (substring of part number, kit name, truck OEM or model expression, or a single truck inside a stated range -- `GP40K` finds the `GP40-50K` kits), `?kitoem=` narrows to one truck manufacturer, and `?kitsort=` orders; the header is the same filter box + sort dropdown the Forklifts tab has, and carries that tab's `q`/`sort` as hidden fields so neither filter resets the other. The manufacturer dropdown's options are built from the **unfiltered** rows -- built from the filtered ones, picking Hyster would leave Hyster as the only option with no way back -- and an unknown `kitoem` falls back to all rather than rendering an empty page. Selecting one also narrows the **grouping**: `grouped_by_oem` lists a kit under every OEM it fits, so without that, asking for Hyster puts Yale groups back on screen. `kit_view.NO_FITMENT` is offered as an option of its own, because those 15 kits are the ones that need work. The dropdown lists only truck manufacturer and part number until an order record exists: `recent`, `installs` and `attention` all sort on `serial_record` data, and with the table empty they rendered **byte-identical to `sku`** (measured), so they were dead controls that looked live. They are still in `kit_view.SORTS` and honoured by `?kitsort=`, and the attention banner links to `attention`; do not put them back in the dropdown without re-checking that they differ. **Kits is the default tab**; `#forklifts` opens the catalog. There is one kit list, in this tab — `/kits` is a 307 to `/#kits` for old links. |
 | `GET /kit/{kid}` | one kit: documented and observed rules **side by side, never merged**, plus the order records behind them and any superseded ones. |
 | `GET,POST /fit` | the salesperson's `(OEM, model, serial)` lookup. GET so a result is a shareable link; POST is the same thing over HTMX. |
+| `GET /import`, `POST /import/preview`, `POST /import/commit` | bulk order-record intake, **admin only**. Preview judges and writes nothing; commit re-parses the same text and writes. See the intake section above. |
 | `GET /records`, `POST /record` | order records, and the form for typing one in. `POST /record/{rid}/supersede` retires a record **without deleting it** — the ranges are rebuilt from these rows, so a delete would rewrite history. `POST /record/{rid}/restore` undoes that: because a supersede was never a delete, the row kept its data, so restoring is a status change plus a re-derive with nothing to reconstruct (it clears `superseded_by_id` too). All three writes rerun the derivation immediately rather than leaving the kit pages stale. Editor-gated (`/record` is added to `_needs_editor`). |
 
 `app/kit_view.py` assembles both shapes; it sits apart from `app/fitment.py`
@@ -451,7 +470,7 @@ read as a Doosan serial — be careful changing it.
 .venv/Scripts/python.exe tests/stress_lookup.py
 ```
 
-851 checks. Free by design: it monkeypatches every Tavily method and the
+863 checks. Free by design: it monkeypatches every Tavily method and the
 Anthropic client with a blocker, and **asserts on the spend log rather than on a raised
 exception**, because `web_identify` wraps searches in a broad `except Exception` that
 would swallow the probe. `--online` adds 26 live checks and does cost money. `-v` for detail.
@@ -462,7 +481,7 @@ string work) and section 17 is kit fitment (`tests/test_kit_fitment.py`,
 `migrate_kit_fitment.py` wrote, not a fixture, because the thing most likely
 to be wrong is the reading of a kit sheet rather than the comparison code.
 Section 18 is order-record intake and range derivation
-(`tests/test_serial_intake.py`, 45 checks), which builds its OWN database
+(`tests/test_serial_intake.py`, 57 checks), which builds its OWN database
 in a temp file and never touches `data/forklifts.db` — its cases need
 customer names and order references, and inventing those in the real
 database would leave fabricated orders sitting next to real ones with

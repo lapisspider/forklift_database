@@ -34,7 +34,8 @@ from .models import Kit, SerialRecord
 # stripped. The left side is the field; everything on the right maps onto it.
 _ALIASES: dict[str, tuple[str, ...]] = {
     "part_number": ("partnumber", "part", "partno", "partn", "sku", "kit",
-                    "kitpartnumber", "ssc", "sscpart"),
+                    "kitpartnumber", "ssc", "sscpart", "part#", "partnumber#",
+                    "sku#", "kit#"),
     "manufacturer": ("manufacturer", "oem", "make", "brand", "truckmake",
                      "truckmanufacturer", "truckoem"),
     "model": ("model", "modelnumber", "modelno", "truckmodel", "unitmodel"),
@@ -171,9 +172,30 @@ def judge(db: Session, line: int, raw: dict[str, str],
     return row
 
 
+def sniff_delimiter(text: str) -> str:
+    """Which character separates this table's columns.
+
+    A sheet copied out of Excel or Google Sheets arrives tab-separated, order
+    management's export is comma-separated, and a European Excel writes
+    semicolons. The web form takes whatever is pasted, so the delimiter is read
+    off the text rather than assumed.
+
+    Decided on the header line alone: a value further down may legitimately
+    contain a comma (`Dallas, TX` is a location we expect), and counting it
+    would pick the wrong character for the whole file. Falls back to a comma,
+    which is what a single-column file should be read as.
+    """
+    lines = text.lstrip("﻿").splitlines()
+    head = lines[0] if lines else ""
+    counts = {d: head.count(d) for d in ("	", ",", ";")}
+    best = max(counts, key=lambda d: counts[d])
+    return best if counts[best] else ","
+
+
 def read_csv(db: Session, text: str) -> IntakeReport:
-    """Parse and judge a whole CSV. Writes nothing."""
-    reader = csv.DictReader(StringIO(text))
+    """Parse and judge a whole table. Writes nothing."""
+    text = text.lstrip("﻿")
+    reader = csv.DictReader(StringIO(text), delimiter=sniff_delimiter(text))
     report = IntakeReport()
     headers = reader.fieldnames or []
     report.mapping, report.unmapped = map_headers(headers)

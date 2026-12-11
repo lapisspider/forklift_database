@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}Bulk import · SSC Forklift Database{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <header class="section-head">
+    <div class="section-head__id">
+      <h2>Bulk import order records</h2>
+      <p class="section-head__count">
+        Paste a sheet of trucks a kit was supplied for, or choose a file. Nothing
+        is written until you have seen what it would do.
+      </p>
+    </div>
+    <div class="row"><a class="button" href="/records">All records</a></div>
+  </header>
+
+  {% if error %}<p class="scheme-note">{{ error }}</p>{% endif %}
+
+  <div class="subsection">
+    <form class="import-form" method="post" action="/import/preview"
+          enctype="multipart/form-data">
+      <label>
+        <span class="label-text">Paste the sheet</span>
+        {# Columns are matched by meaning, not position, so the order here is a
+           suggestion rather than a requirement. #}
+        <textarea name="pasted" rows="9" spellcheck="false"
+                  placeholder="{{ sample }}"></textarea>
+      </label>
+      <p class="import-hint">
+        Copy straight out of Excel or Google Sheets — a tab-separated paste is
+        read as readily as a comma-separated one. The first row must be the
+        column headings.
+      </p>
+      <label>
+        <span class="label-text">…or choose a file</span>
+        <input type="file" name="sheet" accept=".csv,.tsv,.txt,text/csv,text/plain">
+      </label>
+      <div><button type="submit">Check it</button></div>
+    </form>
+  </div>
+
+  <details class="import-help">
+    <summary>Which column headings are understood</summary>
+    <p>
+      Headings are matched by meaning, so order management's own export should
+      work unchanged. <strong>Part number</strong>, <strong>truck
+      manufacturer</strong>, <strong>model</strong> and <strong>serial</strong>
+      are required; customer, location, order reference and note are optional.
+      Roughly thirty spellings are recognised for each — <code>Truck Make</code>,
+      <code>OEM</code>, <code>Part #</code>, <code>Serial Number</code>,
+      <code>Site</code> and so on. Anything not recognised is listed back to you
+      rather than silently dropped.
+    </p>
+    <p>A sheet looks like this:</p>
+    <pre class="import-sample">{{ sample }}</pre>
+  </details>
+</section>
+
+{% if report is defined %}
+<section class="panel">
+  <h3>What this would do</h3>
+
+  {% if report.missing_fields %}
+    {# Nothing was judged: without these columns there is no record to make. #}
+    <p class="scheme-note">
+      This sheet is missing a required column:
+      <strong>{{ report.missing_fields|join(', ')|replace('_', ' ') }}</strong>.
+      Nothing was read. Check the first row holds the headings.
+    </p>
+    {% if report.unmapped %}
+      <p class="import-hint">Headings found but not recognised:
+        {% for h in report.unmapped %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+
+  {% elif not report.rows %}
+    <p class="scheme-note">The headings read fine, but there are no rows under them.</p>
+
+  {% else %}
+    <p class="import-tally">
+      <span class="tally-write">{{ report.writable|length }} to write</span>
+      <span class="tally-dup">{{ report.duplicates|length }} already on record</span>
+      <span class="tally-fail">{{ report.failed|length }} cannot be read</span>
+    </p>
+
+    <p class="import-hint">
+      Columns matched:
+      {% for head, field in report.mapping.items() %}
+        <code>{{ head }}</code> → {{ field|replace('_', ' ') }}{% if not loop.last %}, {% endif %}
+      {% endfor %}.
+      {% if report.unmapped %}
+        Ignored: {% for h in report.unmapped %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.
+      {% endif %}
+    </p>
+
+    <div class="table-scroll">
+      {# record-table carries the opt-out from the global red link underline,
+         which under a monospace part number reads as a spelling error. #}
+      <table class="record-table">
+        <thead>
+          <tr>
+            <th>Row</th><th>Part number</th><th>Truck</th><th>Serial</th>
+            <th>Customer</th><th>Location</th><th>Verdict</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in report.rows %}
+          <tr class="{% if not r.ok %}row-failed{% elif r.duplicate_of is not none %}is-superseded{% endif %}">
+            <td>{{ r.line }}</td>
+            <td>{{ r.data.get('part_number') or '—' }}</td>
+            <td>{{ r.data.get('manufacturer', '') }} {{ r.data.get('model', '') }}</td>
+            <td class="serial">{{ r.data.get('serial') or '—' }}</td>
+            <td>{{ r.data.get('customer') or '—' }}</td>
+            <td>{{ r.data.get('location') or '—' }}</td>
+            <td>
+              {% if not r.ok %}
+                <span class="attention-flag">{{ r.errors|join('; ')|replace('part_number', 'part number')|replace('_', ' ') }}</span>
+              {% elif r.duplicate_of is not none %}
+                {% if r.duplicate_of < 0 %}
+                  <span class="attention-flag">repeat of row {{ -r.duplicate_of }}</span>
+                {% else %}
+                  <span class="attention-flag">already on record</span>
+                {% endif %}
+              {% else %}
+                will be written
+              {% endif %}
+              {# Warnings are not refusals: the row is still written, with the
+                 kit link or the serial sequence left empty. Only shown on rows
+                 that will actually be written -- on a duplicate or a failure
+                 they describe something that is not going to happen. #}
+              {% if r.writable %}
+                {% for w in r.warnings %}<span class="import-warn">{{ w }}</span>{% endfor %}
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if report.writable %}
+    <form method="post" action="/import/commit" class="import-confirm"
+          onsubmit="return confirm('Write {{ report.writable|length }} record(s)? Records are never edited or deleted afterwards — a mistake is corrected by superseding.');">
+      {# A textarea, not a hidden input: an input's value attribute does not
+         carry newlines reliably, and this is a whole sheet. The server
+         re-parses it rather than trusting a stashed result, so the duplicate
+         check runs again against the database as it stands at that moment. #}
+      <textarea name="text" hidden>{{ text }}</textarea>
+      <button type="submit">Write {{ report.writable|length }} record{{ 's' if report.writable|length != 1 }}</button>
+      <span class="import-hint">
+        The serial ranges are rebuilt straight afterwards.
+      </span>
+    </form>
+    {% else %}
+    <p class="scheme-note">There is nothing here to write.</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

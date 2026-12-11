@@ -110,6 +110,39 @@ def _cases(R, db, tmpdir: Path) -> None:
     R.check("'Site' mapped to location",
             report.mapping.get("Site") == "location")
 
+    # --- a sheet pasted into the admin import tool -----------------------
+    # The web form takes whatever is on the clipboard, so the delimiter is
+    # read off the text. Excel and Google Sheets both copy as tab-separated.
+    R.check("a comma header is read as comma-separated",
+            I.sniff_delimiter("a,b,c\n1,2,3") == ",")
+    R.check("a tab header is read as tab-separated",
+            I.sniff_delimiter("a\tb\tc\n1\t2\t3") == "\t")
+    R.check("a semicolon header is read as semicolon-separated",
+            I.sniff_delimiter("a;b;c") == ";")
+    R.check("a single column falls back to comma",
+            I.sniff_delimiter("Part number\n174-X") == ",")
+    # The delimiter is decided on the HEADER line alone. `Dallas, TX` is a
+    # location we expect, and counting commas over the whole text would read
+    # a tab-separated sheet as comma-separated and split that value in two.
+    R.check("a comma inside a value does not fool the sniffer",
+            I.sniff_delimiter("Part\tLocation\n174-X\tDallas, TX") == "\t")
+
+    tsv = ("Part #\tTruck Make\tModel\tSerial\tCustomer\tLocation\n"
+           "174-MCA1-00G05-01\tCAT/Mitsubishi\tGP40K\t09100\tAcme\tDallas, TX\n")
+    pasted = I.read_csv(db, tsv)
+    R.check("a tab-separated paste reads without being converted first",
+            not pasted.missing_fields and len(pasted.rows) == 1,
+            f"missing={pasted.missing_fields} rows={len(pasted.rows)}")
+    # `_key` keeps the '#', so `Part #` needs an alias of its own; `serial#`
+    # already had one and this did not.
+    R.check("'Part #' maps to part_number",
+            pasted.mapping.get("Part #") == "part_number", f"{pasted.mapping}")
+    R.check("a comma inside a tab-separated value survives whole",
+            pasted.rows[0].data.get("location") == "Dallas, TX",
+            f"{pasted.rows[0].data.get('location')!r}")
+    R.check("a leading BOM does not swallow the first heading",
+            not I.read_csv(db, "﻿" + tsv).missing_fields)
+
     bad = I.read_csv(db, "Part Number,Serial Number\n174-MCA1-00G05-01,05000\n")
     R.check("a CSV with no model or OEM column is refused",
             set(bad.missing_fields) == {"manufacturer", "model"},

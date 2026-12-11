@@ -146,7 +146,21 @@ def explain(manufacturer: str | None) -> str:
     """One sentence for the UI when a serial cannot be used, in plain terms."""
     s = scheme(manufacturer)
     if s == ORDERED:
-        return "Serial numbers for this manufacturer are in a known running order."
+        # Reached only when an ordered OEM's serial failed to parse, so saying
+        # the scheme is orderly reads as reassurance and explains nothing. Name
+        # the shape instead -- for Hyster/Yale the usual cause is a bare
+        # sequence with the prefix left off, which is what a sheet often holds.
+        oem = (manufacturer or "").strip()
+        if oem in ("Hyster", "Yale"):
+            return (f"{oem} serials count only within their 4-character prefix, "
+                    f"so the whole serial is needed (G004V01515D, not 01515). "
+                    f"Recorded as given and matched exactly.")
+        if oem == "CAT/Mitsubishi":
+            return ("CAT/Mitsubishi serials are all digits (00001-10230). This "
+                    "one is not, so it cannot be placed in a range. Recorded as "
+                    "given and matched exactly.")
+        return (f"This serial does not fit the shape on file for {oem or 'this manufacturer'}, "
+                f"so it cannot be placed in a range. Recorded as given and matched exactly.")
     if s == UNORDERED:
         return (f"{manufacturer} allocates serial numbers in batches, so a higher "
                 f"number can be an older truck. Serial ranges cannot be used here — "

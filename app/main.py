@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -54,6 +54,8 @@ def _needs_admin(method: str, path: str) -> bool:
     if path.endswith("/status"):             # forklift info status (green/yellow/red)
         return True
     if path.startswith("/connection"):       # kit-connection tier promotion
+        return True
+    if path.startswith("/import"):           # bulk order-record intake
         return True
     return False
 
@@ -575,6 +577,81 @@ def create_record(request: Request, part_number: str = Form(""),
     # rather than leaving the kit pages stale until someone runs the script.
     fitment_derive.apply(db)
     return RedirectResponse(url="/records?saved=1", status_code=303)
+
+
+# ----------------------------------------------------------------------------
+# Bulk intake (admin only -- enforced by the auth_guard middleware)
+#
+# A thin door onto app/serial_intake.py. Every judgement about what a valid
+# record is -- required fields, duplicate identity, whether a serial can be
+# placed -- stays in that module, so this page and import_serials.py cannot
+# drift apart about it.
+# ----------------------------------------------------------------------------
+
+# The sample is the flagship case from CLAUDE.md -- GP40K at serial 05000 is
+# the truck that resolves to MCA1 -- so pasting it unchanged produces a row
+# that actually links to a kit rather than a warning.
+#
+# `Dallas, TX` is quoted because it holds a comma. That is on purpose: it is
+# the shape that breaks a naive importer, and showing it here is cheaper than
+# explaining it.
+_IMPORT_SAMPLE = """Part number,Truck manufacturer,Model,Serial,Customer,Location
+174-MCA1-00G05-01,CAT/Mitsubishi,GP40K,05000,Acme Freight,"Dallas, TX"
+"""
+
+
+@app.get("/import", response_class=HTMLResponse)
+def import_form(request: Request):
+    return templates.TemplateResponse(
+        request, "import.html", _ctx(request, sample=_IMPORT_SAMPLE))
+
+
+@app.post("/import/preview", response_class=HTMLResponse)
+async def import_preview(request: Request, pasted: str = Form(""),
+                         sheet: UploadFile | None = File(None),
+                         db: Session = Depends(get_db)):
+    """Judge a pasted sheet and show what would happen. Writes nothing."""
+    text = pasted
+    if sheet is not None and sheet.filename:
+        raw = await sheet.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # Excel's "CSV (Comma delimited)" on a Windows box is cp1252, and
+            # a customer name with an accent in it is not a reason to fail.
+            text = raw.decode("cp1252", errors="replace")
+    if not text.strip():
+        return templates.TemplateResponse(
+            request, "import.html",
+            _ctx(request, sample=_IMPORT_SAMPLE,
+                 error="Nothing to read — paste a sheet or choose a file."))
+    report = serial_intake.read_csv(db, text)
+    return templates.TemplateResponse(
+        request, "import.html",
+        _ctx(request, sample=_IMPORT_SAMPLE, report=report, text=text))
+
+
+@app.post("/import/commit")
+def import_commit(request: Request, text: str = Form(""),
+                  db: Session = Depends(get_db)):
+    """Write the rows the preview showed as writable.
+
+    The text is re-parsed here rather than carried over from the preview as
+    parsed rows. Nothing is stashed server-side between the two requests, and
+    the duplicate check runs again against the database as it stands now --
+    so a record someone else added in between is still caught.
+    """
+    if not text.strip():
+        return RedirectResponse(url="/import", status_code=303)
+    report = serial_intake.read_csv(db, text)
+    written = serial_intake.commit(
+        db, report, (current_user(request) or {}).get("email"))
+    if written:
+        # Same reason as the single-record form: the ranges are derived from
+        # these rows, so rebuild now rather than leave the kit pages stale.
+        fitment_derive.apply(db)
+    return RedirectResponse(
+        url=f"/records?imported={len(written)}", status_code=303)
 
 
 @app.post("/record/{rid}/supersede")

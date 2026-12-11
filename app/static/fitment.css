@@ -289,3 +289,70 @@
    carries Edit/Delete. Push those to the bottom so the part number and the
    models it fits stay the first things read. */
 .kit-card__actions { margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px solid var(--line-soft); }
+/* ---------------------------------------------------------------------------
+   Bulk import (/import, admin only)
+   --------------------------------------------------------------------------- */
+
+/* One column, unlike .fit-form's grid: the textarea is the control here and a
+   half-width paste box invites a half-width paste. */
+.import-form { display: flex; flex-direction: column; gap: 0.9rem; max-width: 60rem; }
+
+.import-form textarea {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  /* A sheet is columns. Wrapping them turns a readable paste into porridge,
+     so it scrolls sideways instead. */
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.import-hint { color: var(--muted); font-size: 0.85rem; margin: 0; }
+.import-hint code { color: var(--ink); }
+
+.import-help { margin-top: 1.2rem; border-top: 1px solid var(--line-soft); padding-top: 0.9rem; }
+.import-help summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.import-help summary:hover { color: var(--ink); }
+.import-help p { font-size: 0.9rem; }
+
+.import-sample {
+  background: var(--bg-card-alt);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  padding: 0.7rem 0.9rem;
+  overflow-x: auto;
+  font-size: 0.82rem;
+  white-space: pre;
+}
+
+/* The three counts are the whole answer to "what will this do", so they read
+   before the table does. */
+.import-tally { display: flex; flex-wrap: wrap; gap: 1.4rem; margin: 0.2rem 0 1rem; font-size: 0.95rem; }
+.import-tally span { display: inline-flex; align-items: baseline; gap: 0.4rem; }
+.import-tally span::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%; }
+.tally-write { color: var(--ink-light); }
+.tally-write::before { background: #3fa45b; }
+.tally-dup { color: var(--muted); }
+.tally-dup::before { background: var(--muted); }
+.tally-fail { color: var(--muted); }
+.tally-fail::before { background: var(--red); }
+
+/* A row that cannot be read is not struck through -- nothing is being retired,
+   it simply will not be written. A red edge says that without implying it. */
+.record-table tr.row-failed { opacity: 0.75; }
+.record-table tr.row-failed td:first-child { box-shadow: inset 2px 0 0 var(--red); }
+
+/* A warning is not a refusal: the row is still written, with the kit link or
+   the serial sequence left empty. Amber and understated, the same reasoning as
+   the unconfirmed fit card -- it must not read as either answer. */
+.import-warn {
+  display: block;
+  margin-top: 0.25rem;
+  color: #d9a441;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.import-confirm { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 1.2rem; }
