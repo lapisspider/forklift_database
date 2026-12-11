@@ -70,6 +70,16 @@ def _ensure_schema() -> None:
         conn.exec_driver_sql(
             "CREATE INDEX IF NOT EXISTS ix_web_cache_expires ON web_cache(expires_at)"
         )
+        # The kits' `price` column was never populated -- 0 of 119 rows carried
+        # a value -- and quoting is not what this tool does, so it is gone from
+        # the model and the UI. Dropped here too rather than left as a dead
+        # column, because app/ai/nl_query.py shows the model a schema and an
+        # unused column there is an invitation to write a query about pricing
+        # this database cannot answer. Guarded so it is a no-op once done.
+        kit_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(kits)")]
+        if "price" in kit_cols:
+            conn.exec_driver_sql("ALTER TABLE kits DROP COLUMN price")
+
         # Kits no longer transfer between twins -- drop the old inherited-fit view
         # (kept as a DROP so existing DBs/the seed get cleaned up on upgrade).
         conn.exec_driver_sql("DROP VIEW IF EXISTS kit_fit_effective")

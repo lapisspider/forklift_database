@@ -100,7 +100,6 @@
       <div class="kit-card__stats">
         {% if s.oems|length > 1 %}<span>{{ s.oems|join(' · ') }}</span>{% endif %}
         {% if s.has_serial_rule %}<span>serial-dependent</span>{% endif %}
-        {% if s.kit.price is not none %}<span>{{ "$%.2f"|format(s.kit.price) }}</span>{% endif %}
         {% if s.record_count %}
           <span>{{ s.record_count }} truck{{ 's' if s.record_count != 1 }} confirmed</span>
         {% endif %}

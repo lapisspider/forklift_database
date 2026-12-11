@@ -49,7 +49,6 @@ Columns:
   id INTEGER
   sku TEXT                   -- part number, the kit's identity (e.g. 174-CSC52-00G05)
   name TEXT                  -- optional kit name (e.g. Apollo); may be NULL
-  price REAL                 -- USD
   notes TEXT
   created_at DATETIME
 

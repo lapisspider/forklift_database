@@ -159,6 +159,15 @@ mechanically identical. Don't link them. **40 existing links already break this*
 — see the open item below; they were not created by this rule's enforcement and
 have not been removed.
 
+**Kits carry no price.** The `price` column is gone from the model, both kit
+forms, the kit card, the kit detail page and the forklift page's kit table, and
+`_ensure_schema` drops it from `kits` on boot (guarded, so it is a no-op once
+done). It held a value on 0 of 119 rows — it had never been used — so nothing
+was migrated. It is also gone from the schema `app/ai/nl_query.py` shows the
+model: a column advertised there is one the model will write queries against,
+and this database cannot answer a question about pricing. If quoting is ever
+wanted, it belongs in whatever system already holds cost, not here.
+
 ### The `Fits:` line is the fitment authority
 
 Every kit's `notes` holds its own fitment statement:

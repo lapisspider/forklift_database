@@ -6,10 +6,10 @@
   <header class="section-head">
     <div class="section-head__id">
       <h2>{{ kit.sku }}</h2>
-      <p class="section-head__count">
-        {% if kit.name %}{{ kit.name }} · {% endif %}
-        {% if kit.price is not none %}{{ "$%.2f"|format(kit.price) }}{% else %}no price on record{% endif %}
-      </p>
+      {# The separator went with the price; the name now stands alone, and the
+         whole line is dropped when there is no name rather than rendering an
+         empty paragraph. #}
+      {% if kit.name %}<p class="section-head__count">{{ kit.name }}</p>{% endif %}
     </div>
     <div class="row">
       <a class="button" href="/kits">All kits</a>

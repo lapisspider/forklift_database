@@ -440,13 +440,6 @@ def _sync_kit_links(db: Session, kit: Kit, ids: list[str], reviewer: str | None)
                 KitForklift(forklift=fk, tier="bronze", reviewed_by=reviewer))
 
 
-def _parse_price(price: str) -> float | None:
-    try:
-        return float(price) if price.strip() else None
-    except ValueError:
-        return None
-
-
 @app.post("/kit")
 async def create_kit(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
@@ -456,7 +449,6 @@ async def create_kit(request: Request, db: Session = Depends(get_db)):
     kit = Kit(
         sku=sku,
         name=(form.get("name") or "").strip() or None,
-        price=_parse_price(form.get("price") or ""),
         notes=(form.get("notes") or "").strip() or None,
     )
     db.add(kit)
@@ -646,7 +638,6 @@ async def edit_kit(kid: int, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(400, "SKU (part number) is required.")
     kit.sku = sku
     kit.name = (form.get("name") or "").strip() or None
-    kit.price = _parse_price(form.get("price") or "")
     kit.notes = (form.get("notes") or "").strip() or None
     reviewer = (current_user(request) or {}).get("email")
     _sync_kit_links(db, kit, form.getlist("forklift_ids"), reviewer)

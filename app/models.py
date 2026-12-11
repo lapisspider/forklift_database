@@ -121,7 +121,6 @@ class Kit(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     sku: Mapped[str] = mapped_column(String(120), index=True)       # part number, required
     name: Mapped[str | None] = mapped_column(String(200), index=True)  # optional (Apollo, ...)
-    price: Mapped[float | None] = mapped_column(Float)
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
