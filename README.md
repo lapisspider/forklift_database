@@ -56,10 +56,19 @@ question cannot modify or delete data.
 
 ## Moving to a server later
 
-- Swap SQLite for Postgres by changing `DATABASE_URL` in `.env` — no code changes.
 - The app is a standard ASGI app (`app.main:app`); run it behind
-  `uvicorn`/`gunicorn` + a reverse proxy, or containerize it.
-- Add authentication before exposing it publicly (not included in this local build).
+  `uvicorn`/`gunicorn` + a reverse proxy, or containerize it. A `Dockerfile`,
+  `docker-compose.yml` and a Render blueprint (`render.yaml`) are included, and
+  it is deployed on Render today — see `DEPLOY.md`.
+- Authentication **is** included: Google and Microsoft SSO plus shared
+  view/editor/admin passwords, with an email-domain allowlist. Configure it in
+  `.env` (see `.env.example`), and keep `DEV_LOGIN=false` in production.
+- **Postgres is not a drop-in swap of `DATABASE_URL`.** The ORM layer is nearly
+  dialect-clean, but `_ensure_schema()` in `app/database.py` returns early on
+  anything that is not SQLite, and it is the only thing that creates the
+  `web_cache` table and loads ~2,250 serial-reference rows. On Postgres the app
+  boots, decodes no serials, and silently re-pays for every web lookup — with
+  nothing in the logs. `CLAUDE.md` has the full list of what needs porting.
 
 ## Project layout
 

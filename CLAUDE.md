@@ -10,6 +10,38 @@ FastAPI + SQLAlchemy 2.0 + SQLite + Jinja2 + HTMX. No Alembic.
 columns and views to an existing DB file idempotently. Any new column must be
 added there as well as on the model, or existing databases break on boot.
 
+**Postgres is not a drop-in swap of `DATABASE_URL`**, whatever `README.md` says.
+The ORM layer is nearly dialect-clean — plain column types, `func.lower(...).like()`
+and `.ilike()` throughout, `ON CONFLICT ... DO UPDATE` valid on both — but
+`_ensure_schema()` opens with `if not _is_sqlite: return`, and it is carrying
+three things `create_all` does not:
+
+| Carried by `_ensure_schema` | On Postgres today |
+|---|---|
+| `web_cache` table | never created (measured: not in `Base.metadata`) |
+| `serial_ref_meta` table | never created |
+| `_load_reference_data()` | never runs — ~2,250 Hyster/Yale/Doosan rows missing |
+
+The reference tables themselves *are* models, so `create_all` makes them and
+leaves them **empty**: serial decoding then returns nothing and reads as a truck
+it does not know. Worse, `app/ai/web_cache.py` swallows every exception on
+principle ("a cache miss is always a safe answer"), so with its table absent the
+paid-result cache is silently off and every lookup re-pays Tavily and Anthropic.
+**Nothing errors. You find out from the bill.**
+
+Also needed: `PRAGMA query_only` in `app/ai/nl_query.py` is the read-only sandbox
+around model-written SQL (Postgres wants `SET TRANSACTION READ ONLY`), that file's
+prompt says "SQLite SELECT query", `deploy/seed.db` + the `cp` in `entrypoint.sh`
+is the entire seeding story and is a file copy, three scripts open the file
+directly with `sqlite3.connect` (`audit_kit_ranges.py`, `audit_tire_class.py`,
+`fix_truck_class.py`), and there is no Postgres driver in `requirements.txt`.
+Roughly half a day of code plus the data move.
+
+The reason to do it is **not** speed — at 1009 forklifts SQLite is not the
+constraint. It is that Render's disk is ephemeral, so order records typed into
+`/records` in production die on the next deploy unless they are baked into the
+seed.
+
 ## Deploy
 
 Render, from GitHub (`lapisspider/forklift_database`). Storage is ephemeral:
