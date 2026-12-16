@@ -243,6 +243,12 @@ def _cases(R, db, tmpdir: Path) -> None:
     R.check("the out-of-range order record imports cleanly",
             len(beyond.writable) == 1 and not beyond.failed,
             f"{[(r.line, r.errors) for r in beyond.rows]}")
+    # Never rejected -- it is order management's fact and discarding it loses
+    # the only copy -- but it is called out, because a serial on the wrong
+    # side of a cutoff usually means the part number and the serial disagree.
+    R.check("but it is warned about, because it contradicts a documented cutoff",
+            any("cutoff" in w for w in beyond.rows[0].warnings),
+            f"{beyond.rows[0].warnings}")
     I.commit(db, beyond)
     derived = D.apply(db)
 
@@ -258,33 +264,60 @@ def _cases(R, db, tmpdir: Path) -> None:
             f"became {mca1_doc.serial_lo}-{mca1_doc.serial_hi}")
     mca1_obs = [o for o in db.query(KitFitment).filter(
         KitFitment.origin == "observed").all() if o.kit.sku == MCA1]
-    R.check("the observed row widened to reach it",
-            mca1_obs and mca1_obs[0].serial_hi == 10400,
+    # A documented bound is a CUTOFF, not a suggestion (user's ruling,
+    # 2026-12-16). MCA1 is 00001-10230 and MCA2 is 10231+ -- complementary
+    # halves of one decision. A record at 10400 does NOT drag MCA1's observed
+    # range over the line; it is cut back to the bound the sheet states.
+    R.check("the observed row is cut back to the documented cutoff",
+            mca1_obs and mca1_obs[0].serial_hi == 10230,
             f"{mca1_obs[0].serial_hi if mca1_obs else None}")
-    R.check("the needs-attention line names both bounds",
+    R.check("the needs-attention line still names what the records reached",
             any("10230" in line and "10400" in line
                 for line in D.describe(db, derived)),
             f"{[l for l in D.describe(db, derived) if 'ATTENTION' in l or '10400' in l]}")
 
-    # One truck, two kits: 10400 is inside MCA1's observed range and inside
-    # MCA2's documented 10231+. Both claim it, and that is for a person.
-    hits = F.kits_for(db, "CAT/Mitsubishi", "GP40K", "10400")
-    R.check("both kits come back for the overlapping serial",
-            {MCA1, MCA2} <= {h.sku for h in F.confirmed(hits)},
-            f"{[(h.sku, h.verdict) for h in hits]}")
+    # THE REGRESSION THIS RULE EXISTS FOR. 10232 is past MCA1's cutoff and has
+    # no record of its own. Before the cutoff was enforced, MCA1's observed
+    # range had been dragged to 10400 and this truck matched BOTH kits -- the
+    # one thing the serial split exists to prevent.
+    other = F.kits_for(db, "CAT/Mitsubishi", "GP40K", "10232")
+    mca1_other = [h for h in other if h.sku == MCA1]
+    R.check("a different truck past the cutoff is excluded from MCA1",
+            mca1_other and mca1_other[0].verdict == F.EXCLUDED,
+            f"{[(h.sku, h.verdict) for h in other]}")
+    R.check("and confirmed for MCA2 alone",
+            [h.sku for h in F.confirmed(other)] == [MCA2],
+            f"{[(h.sku, h.verdict) for h in other]}")
+    R.check("so one truck past the cutoff gets one answer, not two",
+            len(F.confirmed(other)) == 1,
+            f"{[(h.sku, h.verdict) for h in other]}")
 
-    # MCA1 now has TWO rules naming this truck -- the documented 00001-10230
-    # that excludes 10400 and the observed row that reaches it. One kit is one
-    # answer: showing both would put one part number on the page twice with two
-    # different verdicts, which reads as the tool contradicting itself.
+    # Below the cutoff the halves still divide cleanly the other way.
+    low = F.kits_for(db, "CAT/Mitsubishi", "GP40K", "00025")
+    R.check("and below the cutoff only MCA1 confirms",
+            [h.sku for h in F.confirmed(low)] == [MCA1],
+            f"{[(h.sku, h.verdict) for h in low]}")
+
+    # The truck that actually has the record is a separate question: the kit
+    # demonstrably went on that machine, so it is reported as supplied.
+    hits = F.kits_for(db, "CAT/Mitsubishi", "GP40K", "10400")
     R.check("a kit matched by two rules appears once",
             len([h for h in hits if h.sku == MCA1]) == 1,
             f"{[(h.sku, h.verdict) for h in hits]}")
     mca1_hit = [h for h in hits if h.sku == MCA1][0]
     R.check("the stronger verdict is the one shown",
             mca1_hit.verdict in (F.SUPPLIED, F.CONFIRMED), f"{mca1_hit.verdict}")
-    R.check("and the documented rule it overrode is still carried",
-            any(a.origin == "documented" for a in mca1_hit.alternates),
+    # Both of MCA1's rules now exclude 10400 -- the documented cutoff and the
+    # observed range that was cut back to it -- so the kit is on the page only
+    # because the record puts it there. The other rule still rides along, so
+    # nothing is dropped; which of the two wins the card is no longer the
+    # interesting part, since they no longer disagree.
+    R.check("the kit's other rule is still carried, nothing dropped",
+            len(mca1_hit.alternates) == 1,
+            f"alternates {[(a.origin, a.serial_display) for a in mca1_hit.alternates]}")
+    R.check("and both of its rules now agree the serial is past the cutoff",
+            all(a.serial_hi == 10230 for a in mca1_hit.alternates
+                if a.serial_hi is not None),
             f"alternates {[(a.origin, a.serial_display) for a in mca1_hit.alternates]}")
 
     # --- an order record outranks a rule that excludes it ----------------

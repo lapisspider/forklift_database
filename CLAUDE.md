@@ -266,11 +266,54 @@ something is wrong — invisible once the two are blended into one number.
 
 **`serial_record`** — append-only facts from order management (part number, OEM,
 model, serial, customer, location, order ref). **An order record is truth**
-(user's ruling): a serial outside a documented range *widens* that range, because
-OM only records kits actually supplied. A wrong record is corrected by
-re-pointing it at another kit or superseding it — **never** by editing or
-deleting the row, because the derived ranges are rebuilt from these rows and an
-edit rewrites history silently.
+(user's ruling): OM only records kits actually supplied. A wrong record is
+corrected by re-pointing it at another kit or superseding it — **never** by
+editing or deleting the row, because the derived ranges are rebuilt from these
+rows and an edit rewrites history silently.
+
+#### A documented bound is a cutoff, not a suggestion
+
+**User's ruling, 2026-12-16**, correcting the earlier reading that *any* record
+widened *any* range. The two halves of a serial split are one decision:
+
+| Kit | Documented | |
+|---|---|---|
+| `174-MCA1-00G05-01` | `00001-10230` | hard upper cutoff |
+| `174-MCA2-00G05-01` | `10231+` | open upper bound |
+
+Letting a record at 10880 widen MCA1's *observed* range made a GP40K at
+**10232 match both kits** — the exact thing the serial split exists to prevent.
+Found by the user on the demo data; serial 25 had always behaved correctly,
+which is what made the asymmetry obvious.
+
+The rule, as stated by the user: *records build the range for those **without**
+a hard cutoff.* So:
+
+- **A `documented` bound with a number is a cutoff.** `Envelope.clamp()` in
+  `app/fitment_derive.py` cuts the observed envelope back to it. If every
+  record sits outside, **no observed row is written at all** — writing one
+  would claim the kit fits serials the sheet rules out. (`report.all_outside`.)
+- **An open bound is not.** `10231+` has `serial_hi = None`, so records extend
+  it upward freely — that is a range being *constructed*, and the pass must
+  not interfere. Same where there is no documented rule (`report.no_rule`).
+- **Scope still gates it.** A Hyster `R177` range is no cutoff for a serial
+  carrying a different prefix, so clamping matches on `serial_scope` first.
+
+A record landing outside a cutoff is **not discarded** — it stays on file, it
+still matches its own truck exactly (`supplied`), and it is reported so a
+person can settle whether the sheet is stale or the wrong kit shipped. It just
+never moves the line. `serial_intake._contradicts_cutoff()` warns at intake for
+the same reason; it reads `origin='documented'` rules **only**, so a serial
+past the end of a range still being built never warns.
+
+Two things that had to move with this, both because a clamped range can no
+longer disagree with its own documented row:
+
+- `kit_view.ModelFit.beyond_documented` now reads the **records**, not the
+  observed range. Comparing the two would report nothing, every time.
+- `fitment_derive.describe()` reports `raw_lo`/`raw_hi` — how far the records
+  actually reached — not the clamped bounds, which would just print the
+  sheet's own numbers back.
 
 ### Serial comparability (`app/serials.py`)
 
@@ -368,7 +411,8 @@ past its documented bound stays visible instead of being blended away.
 
 **It never narrows.** The absence of an order record at some serial is not
 evidence that the kit does not fit there — it is evidence nobody has ordered one
-yet.
+yet. (Clamping to a documented cutoff is not narrowing: it is declining to
+widen past a bound the sheet states. See the cutoff ruling above.)
 
 **It never ranges an unordered scheme.** Doosan records produce no range at all.
 They are still recorded, and the lookup matches them by **exact serial**, which
@@ -470,7 +514,7 @@ read as a Doosan serial — be careful changing it.
 .venv/Scripts/python.exe tests/stress_lookup.py
 ```
 
-863 checks. Free by design: it monkeypatches every Tavily method and the
+868 checks. Free by design: it monkeypatches every Tavily method and the
 Anthropic client with a blocker, and **asserts on the spend log rather than on a raised
 exception**, because `web_identify` wraps searches in a broad `except Exception` that
 would swallow the probe. `--online` adds 26 live checks and does cost money. `-v` for detail.
@@ -481,7 +525,7 @@ string work) and section 17 is kit fitment (`tests/test_kit_fitment.py`,
 `migrate_kit_fitment.py` wrote, not a fixture, because the thing most likely
 to be wrong is the reading of a kit sheet rather than the comparison code.
 Section 18 is order-record intake and range derivation
-(`tests/test_serial_intake.py`, 57 checks), which builds its OWN database
+(`tests/test_serial_intake.py`, 62 checks), which builds its OWN database
 in a temp file and never touches `data/forklifts.db` — its cases need
 customer names and order references, and inventing those in the real
 database would leave fabricated orders sitting next to real ones with

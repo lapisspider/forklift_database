@@ -1,8 +1,23 @@
 """Turning order records into fitment ranges.
 
 An order record is truth: order management records the kit that was genuinely
-supplied, so a serial landing outside a documented range widens it rather than
-contradicting it. This pass is what does the widening.
+supplied. Where the sheet left a bound open, those records are what fills it
+in, and this pass is what does the widening.
+
+**A documented bound is a cutoff, not a suggestion.** (User's ruling,
+2026-12-16, correcting the earlier reading that any record widened any range.)
+The MCA1/MCA2 pair is `00001-10230` and `10231+` -- two complementary halves
+of one decision, not two independent ranges. A record that pushed MCA1's
+observed range past 10230 made *both* kits answer yes for a truck at 10232,
+which is precisely what the serial split exists to prevent.
+
+So records build a range only where there is nothing to cross: an open bound
+(`10231+` has no `serial_hi`) or no documented rule at all. Where the sheet
+states a bound, the sheet wins and the envelope is cut back to it
+(`Envelope.clamp`). A record landing outside is not discarded -- it stays on
+file, it still matches its own truck exactly, and it is reported as an overrun
+for a person to settle, because it means either the sheet is out of date or
+the wrong kit went on that machine. It just never moves the line.
 
 WHAT IT WILL NOT DO
 -------------------
@@ -56,6 +71,10 @@ class Envelope:
     lo_serial: str = ""
     hi_serial: str = ""
     models: set[str] = field(default_factory=set)
+    # What the records spanned before a documented cutoff was applied. Equal to
+    # lo/hi unless clamp() moved them; kept so the overrun can still be named.
+    raw_lo: int | None = None
+    raw_hi: int | None = None
 
     def widen(self, seq: int, serial: str, model: str) -> None:
         if seq < self.lo:
@@ -64,6 +83,37 @@ class Envelope:
             self.hi, self.hi_serial = seq, serial
         self.count += 1
         self.models.add(model)
+
+    @property
+    def overran(self) -> bool:
+        """Records fell outside the documented cutoff and were cut back."""
+        return (self.raw_lo, self.raw_hi) != (None, None) and \
+               (self.raw_lo != self.lo or self.raw_hi != self.hi)
+
+    def clamp(self, cutoffs: list[KitFitment]) -> bool:
+        """Cut this envelope back inside the documented bounds.
+
+        A documented bound is a **cutoff**, not a suggestion: the MCA1/MCA2
+        pair is 00001-10230 and 10231+, and those are complementary halves of
+        one decision. Letting an order record push MCA1's observed range past
+        10230 makes both kits answer yes for a truck at 10232, which is the
+        one thing the serial split exists to prevent.
+
+        So records only ever build a range where there is nothing to cross --
+        an open bound (`10231+` has no `serial_hi`) or no documented rule at
+        all. Where the sheet states a bound, the sheet wins.
+
+        Returns False when nothing survives: every record sat outside, so
+        there is no observed range to write. The records are still on file and
+        still match their own trucks exactly; the overrun is reported instead.
+        """
+        self.raw_lo, self.raw_hi = self.lo, self.hi
+        for doc in cutoffs:
+            if doc.serial_lo is not None:
+                self.lo = max(self.lo, doc.serial_lo)
+            if doc.serial_hi is not None:
+                self.hi = min(self.hi, doc.serial_hi)
+        return self.lo <= self.hi
 
 
 @dataclass
@@ -83,6 +133,10 @@ class DeriveReport:
     unplaceable: list[SerialRecord] = field(default_factory=list)
     unlinked: list[SerialRecord] = field(default_factory=list)
     no_rule: list[Envelope] = field(default_factory=list)
+    # Envelopes where every record sat outside the documented cutoff, so no
+    # observed range was written at all. Each one is a record that contradicts
+    # the sheet rather than extending it, and wants a person.
+    all_outside: list[Envelope] = field(default_factory=list)
     removed: int = 0
     written: int = 0
 
@@ -149,20 +203,39 @@ def analyse(db: Session) -> DeriveReport:
     report.envelopes = sorted(envelopes.values(),
                               key=lambda e: (e.kit_id, e.manufacturer, e.model_expr))
 
-    # Which envelopes say something the sheet did not?
+    # Which envelopes say something the sheet did not -- and cut them back to
+    # what the sheet allows. Reported first, clamped second: once an envelope
+    # is inside its bounds there is nothing left to notice.
+    kept: list[Envelope] = []
     for env in report.envelopes:
         docs = [r for r in by_kit.get(env.kit_id, [])
                 if r.manufacturer == env.manufacturer
                 and r.model_expr == env.model_expr]
         if not docs:
+            # No sheet rule behind it, so there is no cutoff to cross and the
+            # records are the only authority. Stands as measured.
             report.no_rule.append(env)
+            kept.append(env)
             continue
-        for doc in docs:
-            if doc.condition != "range":
-                continue
+
+        # Only a `range` rule states a bound, and only one on the same serial
+        # scope governs this envelope -- a Hyster R177 range says nothing
+        # about a truck whose serial carries a different prefix.
+        cutoffs = [d for d in docs if d.condition == "range"
+                   and (d.serial_scope or "") == (env.scope or "")]
+        for doc in cutoffs:
             if (doc.serial_lo is not None and env.lo < doc.serial_lo) or \
                (doc.serial_hi is not None and env.hi > doc.serial_hi):
                 report.beyond_documented.append((env, doc))
+
+        if env.clamp(cutoffs):
+            kept.append(env)
+        else:
+            # Every record sat outside the cutoff, so there is no observed
+            # range at all. Dropping it is the point: writing one would be
+            # claiming the kit fits serials the sheet rules out.
+            report.all_outside.append(env)
+    report.envelopes = kept
     return report
 
 
@@ -220,13 +293,26 @@ def describe(db: Session, report: DeriveReport) -> list[str]:
                        f"{env.manufacturer:<16} {env.model_expr:<16} "
                        f"{env.lo}-{env.hi}  ({env.count} records)")
     if report.beyond_documented:
-        out.append(f"\nNEEDS ATTENTION -- observed past the documented bound "
+        out.append(f"\nNEEDS ATTENTION -- records outside the documented cutoff "
                    f"({len(report.beyond_documented)}):")
         for env, doc in report.beyond_documented:
+            # raw_lo/raw_hi, not lo/hi: the envelope has been cut back to the
+            # cutoff by now, so reporting its bounds would print the sheet's
+            # own numbers back and say nothing. What a person needs is how far
+            # the records actually went.
+            reached = f"{env.raw_lo if env.raw_lo is not None else env.lo}-" \
+                      f"{env.raw_hi if env.raw_hi is not None else env.hi}"
             out.append(f"    {skus.get(env.kit_id, env.kit_id):<22} "
                        f"{env.manufacturer} {env.model_expr}: "
                        f"sheet says {doc.serial_display}, records reach "
-                       f"{env.lo}-{env.hi}")
+                       f"{reached} (range held at the cutoff)")
+    if report.all_outside:
+        out.append(f"\nNEEDS ATTENTION -- every record outside the cutoff, so "
+                   f"no range was derived ({len(report.all_outside)}):")
+        for env in report.all_outside:
+            out.append(f"    {skus.get(env.kit_id, env.kit_id):<22} "
+                       f"{env.manufacturer} {env.model_expr}: "
+                       f"{env.count} record(s) at {env.raw_lo}-{env.raw_hi}")
     if report.conflicts:
         out.append(f"\nNEEDS ATTENTION -- one truck, several kits "
                    f"({len(report.conflicts)}):")

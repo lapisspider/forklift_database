@@ -27,8 +27,8 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import serials
-from .models import Kit, SerialRecord
+from . import fitment, serials
+from .models import Kit, KitFitment, SerialRecord
 
 # Header spellings seen in the wild, lower-cased with spaces and punctuation
 # stripped. The left side is the field; everything on the right maps onto it.
@@ -131,6 +131,45 @@ def _find_duplicate(db: Session, data: dict[str, str]) -> int | None:
     return row[0] if row else None
 
 
+def _contradicts_cutoff(db: Session, kit_id: int, data: dict[str, str],
+                        point: serials.SerialPoint | None) -> str | None:
+    """Does this serial fall outside a **documented** cutoff for this kit?
+
+    Only a bound the sheet states counts here. A range being built up from
+    order records has no authority to reject a new one -- a serial past the
+    far end of what has been recorded so far is the ordinary way such a range
+    grows, and warning about it would be warning about the thing working.
+    (User's ruling, 2026-12-16.)
+
+    So this reads `origin='documented'` rules only, ignores an open bound
+    (`10231+` can be exceeded by definition), and stays quiet unless the
+    serial is outside *every* documented range naming this model -- one rule
+    accepting it is enough.
+    """
+    if point is None:
+        return None
+    rules = [r for r in db.query(KitFitment).filter(
+                 KitFitment.kit_id == kit_id,
+                 KitFitment.origin == "documented",
+                 KitFitment.condition == "range",
+                 KitFitment.manufacturer == data["manufacturer"]).all()
+             if (r.serial_scope or "") == (point.scope or "")
+             and (r.serial_lo is not None or r.serial_hi is not None)
+             and fitment.expr_matches(data["manufacturer"], r.model_expr,
+                                      data["model"])]
+    if not rules:
+        return None
+    for r in rules:
+        below = r.serial_lo is not None and point.sequence < r.serial_lo
+        above = r.serial_hi is not None and point.sequence > r.serial_hi
+        if not below and not above:
+            return None                      # a documented rule accepts it
+    shown = " / ".join(r.serial_display for r in rules)
+    return (f"serial {data['serial']} is outside this kit's documented cutoff "
+            f"({shown}). Recorded, but it will not widen the range -- check "
+            f"the part number against the serial.")
+
+
 def judge(db: Session, line: int, raw: dict[str, str],
           seen: dict[tuple, int] | None = None) -> IntakeRow:
     """Validate and resolve one row. Writes nothing."""
@@ -157,6 +196,14 @@ def judge(db: Session, line: int, raw: dict[str, str],
     if point is None:
         row.warnings.append(
             f"serial cannot be placed: {serials.explain(data['manufacturer'])}")
+    elif row.kit_id is not None:
+        # A serial on the wrong side of a documented cutoff usually means the
+        # part number and the serial disagree -- the MCA1/MCA2 split is the
+        # case this exists for. Still a warning, never a rejection: the record
+        # is order management's fact and discarding it loses the only copy.
+        clash = _contradicts_cutoff(db, row.kit_id, data, point)
+        if clash:
+            row.warnings.append(clash)
 
     existing = _find_duplicate(db, data)
     if existing is not None:

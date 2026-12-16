@@ -76,20 +76,28 @@ class ModelFit:
 
     @property
     def beyond_documented(self) -> bool:
-        """An observed range reaching past what the sheet documented. Worth
-        saying out loud: it is either a sheet that is out of date or a kit being
-        fitted where it was never signed off."""
+        """A record sits outside what the sheet documented. Worth saying out
+        loud: it is either a sheet that is out of date or the wrong kit on
+        that machine.
+
+        Read off the **records**, not off the observed range. A documented
+        bound is a cutoff, so `fitment_derive` cuts the observed range back
+        to it and the two can no longer disagree -- comparing them would
+        report nothing, every time. The record is where the contradiction
+        survives.
+        """
         for doc in self.documented:
-            if doc.condition != "range":
+            if doc.condition != "range" or (
+                    doc.serial_lo is None and doc.serial_hi is None):
                 continue
-            for obs in self.observed:
-                if obs.serial_scope != doc.serial_scope:
+            for rec in self.records:
+                if rec.serial_seq is None:
+                    continue            # unplaceable: no position to judge
+                if (rec.serial_scope or "") != (doc.serial_scope or ""):
                     continue
-                if doc.serial_lo is not None and obs.serial_lo is not None \
-                        and obs.serial_lo < doc.serial_lo:
+                if doc.serial_lo is not None and rec.serial_seq < doc.serial_lo:
                     return True
-                if doc.serial_hi is not None and obs.serial_hi is not None \
-                        and obs.serial_hi > doc.serial_hi:
+                if doc.serial_hi is not None and rec.serial_seq > doc.serial_hi:
                     return True
         return False
 
