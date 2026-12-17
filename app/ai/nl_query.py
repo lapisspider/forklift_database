@@ -74,7 +74,7 @@ Example — forklifts that a kit fits, by SKU '174-BC20S-00G05':
   JOIN kits k ON k.id = kf.kit_id
   WHERE REPLACE(LOWER(k.sku),' ','') LIKE REPLACE(LOWER('%174-BC20S-00G05%'),' ','');
 
-Table: serial_prefixes    -- Hyster/Yale OEM serial decoding reference (offline)
+Table: hy_prefixes        -- Hyster/Yale serial decoding reference (offline)
 Columns:
   id INTEGER
   prefix TEXT                -- chars 1-4 of an OEM serial (design generation + model family)
@@ -85,11 +85,11 @@ Columns:
   product_type TEXT
   twin_prefix TEXT           -- the other brand's equivalent prefix, if known
   source TEXT
-NOTE: serial_prefixes.prefix does NOT join to forklifts (no FK) -- it names a model
+NOTE: hy_prefixes.prefix does NOT join to forklifts (no FK) -- it names a model
 family, not a specific catalog row. Don't attempt to JOIN it to the forklifts table.
 
-Table: serial_plant_codes  -- char 5 of an OEM serial -> factory location (code PK)
-Table: serial_year_codes   -- last char of an OEM serial -> up to 4 candidate years (code PK)
+Table: hy_plant_codes      -- char 5 of a Hyster/Yale serial -> factory location (code PK)
+Table: hy_year_codes       -- last char of a Hyster/Yale serial -> up to 4 candidate years (code PK)
 
 Table: doosan_prefixes    -- Doosan/Bobcat serial decoding reference (offline)
 Columns:

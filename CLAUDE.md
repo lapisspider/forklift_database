@@ -380,6 +380,45 @@ are built, prefix-scoped, and shown on the kit page as evidence of what was
 supplied, but the `always` rule is what returns `confirmed`. They begin to
 discriminate the moment a Doosan kit gets a documented `range`.
 
+#### Reference tables are named for the OEM whose scheme they hold
+
+`hy_prefixes` (596) · `hy_plant_codes` (12) · `hy_year_codes` (23) ·
+`doosan_prefixes` (279) · `doosan_year_serials` (1342).
+
+Renamed 2026-12-17. The first three were `serial_prefixes`,
+`serial_plant_codes` and `serial_year_codes` — names that read as *every*
+OEM's while holding Hyster/Yale data and nothing else (measured: 506 Hyster +
+90 Yale, no third brand). They load from `hy_serial_prefixes.json`,
+`hy_plant_codes.json` and `hy_year_codes.json`, so the files had been right all
+along and only the tables were pretending.
+
+**This matters more than tidiness.** `hy_plant_codes` and `hy_year_codes` key
+on a bare single character with no brand column, so a second OEM's plant or
+year letters would have collided silently on the same key — and a wrong year
+letter does not error, it dates a truck 23 years off. **The table name is the
+scoping those keys do not carry.**
+
+So: **a new OEM gets its own tables, never a row in these.** That is not a
+style rule, it is what the schema requires. It is also what the data says —
+a Hyster prefix row carries models/class/capacity/twin, a Doosan prefix row
+carries engine/fuel/brakes/voltage. Merging them makes a ~16-column table
+two-thirds null on every row, which reads as data we have and do not.
+
+The rename is safe to repeat and safe to inherit: nothing writes these at
+runtime, `_load_reference_data()` wipes and rebuilds them from committed JSON,
+and `_ensure_schema()` drops the old names on boot. **Clearing
+`serial_ref_hash` in that migration is not optional** — `create_all` has
+already made the `hy_*` tables empty, and the loader short-circuits on a
+matching hash, so without it a renamed database boots with no serial reference
+data at all and decoding silently returns nothing. (`serial_record` and
+`serial_ref_meta` keep their names: the first is order records, the second the
+loader's own hash. Neither is one OEM's.)
+
+Adding an OEM is four things, and the tables are the smallest: the documented
+structure itself (the real cost), its own reference table(s), a `_SCHEMES`
+entry + regex + `serial_point()` branch in `app/serials.py`, and a decoder in
+`app/ai/decoders/` exposing `match`/`decode`/`reject_reason`.
+
 ### Reading a serial caveat off a kit sheet
 
 6 of the 119 kits mention a serial and **each was read by hand** in

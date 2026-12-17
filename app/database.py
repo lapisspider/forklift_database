@@ -84,11 +84,33 @@ def _ensure_schema() -> None:
         # (kept as a DROP so existing DBs/the seed get cleaned up on upgrade).
         conn.exec_driver_sql("DROP VIEW IF EXISTS kit_fit_effective")
 
+        # serial_prefixes/serial_plant_codes/serial_year_codes held Hyster/Yale
+        # data under names that read as every OEM's. They load from hy_*.json
+        # and sit beside doosan_prefixes/doosan_year_serials, so the generic
+        # names were the odd ones out -- and the plant/year tables key on a bare
+        # single character with no brand column, so a second OEM's letters would
+        # have collided silently. The name is what scopes them.
+        #
+        # Renaming is safe because nothing writes these at runtime: they are
+        # wiped and rebuilt from committed JSON by _load_reference_data below.
+        # Clearing the hash is NOT optional -- create_all has already made the
+        # hy_* tables EMPTY, and the loader short-circuits on a matching hash,
+        # so without this a renamed database boots with no serial reference data
+        # at all and decoding silently returns nothing.
+        for stale in ("serial_prefixes", "serial_plant_codes", "serial_year_codes"):
+            if conn.exec_driver_sql(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (stale,)
+            ).fetchone():
+                conn.exec_driver_sql(f"DROP TABLE {stale}")
+                conn.exec_driver_sql(
+                    "DELETE FROM serial_ref_meta WHERE key = 'serial_ref_hash'"
+                )
+
         _load_reference_data(conn)
 
 
 def _load_reference_data(conn) -> None:
-    """Rebuild the serial_prefixes/serial_plant_codes/serial_year_codes tables
+    """Rebuild the hy_*/doosan_* reference tables
     from committed JSON, guarded by a content hash so it's a no-op unless the
     JSON changed. Means deploy/seed.db doesn't need to carry this data."""
     conn.exec_driver_sql(
@@ -109,15 +131,15 @@ def _load_reference_data(conn) -> None:
     plants = json.loads((_REF_DIR / "hy_plant_codes.json").read_text(encoding="utf-8"))
     years = json.loads((_REF_DIR / "hy_year_codes.json").read_text(encoding="utf-8"))
 
-    conn.exec_driver_sql("DELETE FROM serial_prefixes")
-    conn.exec_driver_sql("DELETE FROM serial_plant_codes")
-    conn.exec_driver_sql("DELETE FROM serial_year_codes")
+    conn.exec_driver_sql("DELETE FROM hy_prefixes")
+    conn.exec_driver_sql("DELETE FROM hy_plant_codes")
+    conn.exec_driver_sql("DELETE FROM hy_year_codes")
     conn.exec_driver_sql("DELETE FROM doosan_prefixes")
     conn.exec_driver_sql("DELETE FROM doosan_year_serials")
 
     conn.execute(
         text(
-            "INSERT INTO serial_prefixes "
+            "INSERT INTO hy_prefixes "
             "(prefix, brand, models_raw, ita_class, capacity_text, product_type, twin_prefix, source) "
             "VALUES (:prefix, :brand, :models_raw, :ita_class, :capacity_text, :product_type, :twin_prefix, :source)"
         ),
@@ -136,11 +158,11 @@ def _load_reference_data(conn) -> None:
         ],
     )
     conn.execute(
-        text("INSERT INTO serial_plant_codes (code, location, brands) VALUES (:code, :location, :brands)"),
+        text("INSERT INTO hy_plant_codes (code, location, brands) VALUES (:code, :location, :brands)"),
         plants,
     )
     conn.execute(
-        text("INSERT INTO serial_year_codes (code, y1, y2, y3, y4) VALUES (:code, :y1, :y2, :y3, :y4)"),
+        text("INSERT INTO hy_year_codes (code, y1, y2, y3, y4) VALUES (:code, :y1, :y2, :y3, :y4)"),
         [
             {
                 "code": code,

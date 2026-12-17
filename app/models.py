@@ -172,7 +172,7 @@ class SerialPrefix(Base):
     No FK to forklifts -- a prefix names a model family, resolved at query time
     (app/ai/serial_decode.py). A prefix can repeat across rows (regional/sub-model
     variants, or one row per source), so duplicates are kept, not merged."""
-    __tablename__ = "serial_prefixes"
+    __tablename__ = "hy_prefixes"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     prefix: Mapped[str] = mapped_column(String(4), index=True)
@@ -190,8 +190,12 @@ class SerialPrefix(Base):
 
 
 class SerialPlantCode(Base):
-    """Char 5 of a Hyster/Yale OEM serial: the factory that built the truck."""
-    __tablename__ = "serial_plant_codes"
+    """Char 5 of a Hyster/Yale OEM serial: the factory that built the truck.
+
+    Keyed on the bare code. That is only safe because the table name scopes it
+    to Hyster/Yale -- another OEM's plant letters would collide on this key, so
+    they get their own table (as Doosan's do), never a row in here."""
+    __tablename__ = "hy_plant_codes"
 
     code: Mapped[str] = mapped_column(String(2), primary_key=True)
     location: Mapped[str] = mapped_column(String(120))
@@ -200,8 +204,12 @@ class SerialPlantCode(Base):
 
 class SerialYearCode(Base):
     """Last char of a Hyster/Yale OEM serial: one letter maps to several
-    candidate years (the 23-letter alphabet repeats every 23 years)."""
-    __tablename__ = "serial_year_codes"
+    candidate years (the 23-letter alphabet repeats every 23 years).
+
+    Keyed on the bare code, with no brand column: the table name is what scopes
+    it. The 4-slot cycle is a Hyster/Yale design, so an OEM with a different
+    cycle needs its own table rather than more columns on this one."""
+    __tablename__ = "hy_year_codes"
 
     code: Mapped[str] = mapped_column(String(2), primary_key=True)
     y1: Mapped[int | None] = mapped_column(Integer)
