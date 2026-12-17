@@ -14,10 +14,21 @@ answer from False and callers must treat it as such.
 Three things make a serial uncomparable, and all three are real in this data:
 
 1. **The OEM's numbering is not chronological.** Bobcat/Doosan allocates in
-   batches -- a higher sequence can predate a lower one (CLAUDE.md, and
-   app/ai/decoders/doosan.py says the same). `serial >= 10231` means nothing
-   there, so Doosan is listed as unordered and only exact serial matching is
-   allowed.
+   batches -- a higher sequence can predate a lower one. This is measurable in
+   our own reference data: of 1111 adjacent sequence pairs within a prefix, 7
+   (0.6%) have the higher number on the OLDER truck, two of them same-prefix
+   and same-model (`21-00004` is 1995 while `21-00010` is 1994; `KP-00143` is
+   2007 while `KP-00204` is 2006).
+
+   **Doosan is ranged anyway** -- `BATCHED` -- on the user's ruling of
+   2026-12-16, after being shown those figures. The reasoning is that a
+   derived range here is built from *confirmed order records*, not from an
+   assumption about build order: the endpoints are facts, and SSC accepts the
+   interpolation between them. What the range claims is "kits were supplied
+   across this span", never "these trucks were built in this order". The
+   0.6% is the known cost: an interior serial on the wrong side of a batch
+   boundary reads as confirmed, and the tool gives no sign. That was the
+   trade, made with the number in hand.
 2. **The sequence only counts within a scope.** A Hyster/Yale serial is
    prefix(4) + plant(1) + sequence + year(1), and the prefix names the design
    generation and model family. Sequence 01515 under prefix G004 has no
@@ -37,10 +48,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# How an OEM's serials are structured. "unordered" means the numbers exist but
-# do not count upwards in time, which is worse than having none.
+# How an OEM's serials are structured.
 ORDERED = "ordered"
+# The numbers exist but do not count upwards in time, which is worse than
+# having none. No OEM is currently listed this way; kept because the next one
+# that turns up should land here rather than be forced into ORDERED.
 UNORDERED = "unordered"
+# Batch-allocated, and ranged anyway **on the authority of order records**
+# rather than on build order. See `BATCHED` in the module docstring: this is a
+# deliberate, measured trade, not a claim that the numbers are chronological.
+BATCHED = "batched"
 UNKNOWN = "unknown"
 
 # Hyster/Yale: G004V01515D -> prefix G004, plant V, sequence 01515, year D.
@@ -49,6 +66,12 @@ UNKNOWN = "unknown"
 _HY_RE = re.compile(
     r"^(?P<prefix>[A-Z][0-9][A-Z0-9][0-9])(?P<plant>[A-Z])(?P<seq>[0-9]{3,7})(?P<year>[A-Z])$"
 )
+# Doosan/Bobcat: FA00251, L7-00116, 21-00010 -> prefix(2) + sequence(4-5).
+# Same shape as decoders/doosan.py SERIAL_RE. The prefix is the scope, for the
+# same reason as Hyster/Yale: a sequence only counts inside one of them.
+_DOOSAN_RE = re.compile(
+    r"^(?P<prefix>[A-Z]{2}|[A-Z][0-9]|[0-9]{2})(?P<seq>[0-9]{4,5})$"
+)
 _ALL_DIGITS = re.compile(r"^[0-9]+$")
 _SEPARATORS = re.compile(r"[\s\-_/.#]")
 
@@ -56,7 +79,7 @@ _SCHEMES: dict[str, str] = {
     "CAT/Mitsubishi": ORDERED,      # the kit sheet ranges on it: 00001-10230, 10231+
     "Hyster": ORDERED,              # within one prefix; see scope below
     "Yale": ORDERED,                # same scheme as Hyster
-    "Bobcat/Doosan": UNORDERED,     # batch-allocated; CLAUDE.md and decoders/doosan.py
+    "Bobcat/Doosan": BATCHED,       # ranged from records, not build order -- see above
 }
 
 
@@ -82,8 +105,14 @@ def scheme(manufacturer: str | None) -> str:
 
 
 def scheme_is_ordered(manufacturer: str | None) -> bool:
-    """True only when this OEM's serials are known to count upwards."""
-    return scheme(manufacturer) == ORDERED
+    """May a serial here be placed in a range at all?
+
+    True for ORDERED (the numbers count upwards) and for BATCHED (they do not,
+    but SSC ranges them from confirmed records anyway -- see the docstring).
+    False is still the answer that matters: it means no range can ever decide
+    this truck, and only an exact serial on record can.
+    """
+    return scheme(manufacturer) in (ORDERED, BATCHED)
 
 
 def serial_point(manufacturer: str | None, serial: str | None) -> SerialPoint | None:
@@ -112,6 +141,15 @@ def serial_point(manufacturer: str | None, serial: str | None) -> SerialPoint | 
         if not _ALL_DIGITS.match(raw):
             return None
         return SerialPoint(scope="", sequence=int(raw))
+
+    if scheme(oem) == BATCHED:
+        m = _DOOSAN_RE.match(raw)
+        if not m:
+            return None
+        # Scoped by prefix. Without this a sequence under FA would be compared
+        # with one under KP, which is meaningless even granting the ruling
+        # that records may range this OEM at all.
+        return SerialPoint(scope=m.group("prefix"), sequence=int(m.group("seq")))
 
     return None
 
@@ -145,6 +183,13 @@ def in_range(manufacturer: str | None, serial: str | None,
 def explain(manufacturer: str | None) -> str:
     """One sentence for the UI when a serial cannot be used, in plain terms."""
     s = scheme(manufacturer)
+    if s == BATCHED:
+        # Reached only when a Doosan serial failed to parse -- the scheme is
+        # rangeable now, so the problem is the string, not the OEM.
+        return (f"'{manufacturer}' serials read as a 2-character prefix and a "
+                f"4-5 digit sequence (FA00251, L7-00116). This one does not, "
+                f"so it cannot be placed in a range. Recorded as given and "
+                f"matched exactly.")
     if s == ORDERED:
         # Reached only when an ordered OEM's serial failed to parse, so saying
         # the scheme is orderly reads as reassurance and explains nothing. Name

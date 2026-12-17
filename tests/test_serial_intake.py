@@ -167,12 +167,15 @@ def _cases(R, db, tmpdir: Path) -> None:
     R.check("and it is still written with no kit link",
             unknown and unknown[0].writable and unknown[0].kit_id is None)
 
+    # Doosan is batch-allocated but ranged anyway from confirmed records
+    # (user's ruling, 2026-12-16), so its serial now places and the row needs
+    # no warning at all. The prefix is the scope.
     doosan = [r for r in report.rows if r.data.get("serial") == "L7-00116"]
-    R.check("an unplaceable serial is a warning, not an error",
-            doosan and doosan[0].writable and doosan[0].warnings,
+    R.check("a Doosan serial imports cleanly",
+            doosan and doosan[0].writable,
             f"{doosan[0].errors if doosan else 'row missing'}")
-    R.check("and the warning says why in plain words",
-            doosan and "batch" in doosan[0].warnings[0].lower(),
+    R.check("and it is no longer warned about as unplaceable",
+            doosan and not any("cannot be placed" in w for w in doosan[0].warnings),
             f"{doosan[0].warnings if doosan else None}")
 
     # --- writing, then re-importing --------------------------------------
@@ -186,9 +189,12 @@ def _cases(R, db, tmpdir: Path) -> None:
             f"{placed.serial_seq if placed else None}")
     unplaced = db.query(SerialRecord).filter(
         SerialRecord.serial == "L7-00116").first()
-    R.check("an unplaceable serial stored no sequence",
-            unplaced is not None and unplaced.serial_seq is None)
-    R.check("but kept the raw serial and a normalised form",
+    R.check("a Doosan serial stores its sequence and its prefix as the scope",
+            unplaced is not None and unplaced.serial_seq == 116
+            and unplaced.serial_scope == "L7",
+            f"seq={unplaced.serial_seq if unplaced else None} "
+            f"scope={unplaced.serial_scope if unplaced else None!r}")
+    R.check("and keeps the raw serial and a normalised form",
             unplaced is not None and unplaced.serial == "L7-00116"
             and unplaced.serial_norm == "L700116",
             f"{unplaced.serial_norm if unplaced else None}")
@@ -205,11 +211,13 @@ def _cases(R, db, tmpdir: Path) -> None:
     derived = D.apply(db)
     R.check("observed ranges were derived", derived.written > 0,
             f"wrote {derived.written}")
-    R.check("no Doosan record produced a range",
-            not any(e.manufacturer == "Bobcat/Doosan" for e in derived.envelopes),
-            "ranging a batch-allocated serial is meaningless")
-    R.check("the Doosan record is reported as unplaceable instead",
-            any(r.serial == "L7-00116" for r in derived.unplaceable))
+    doo = [e for e in derived.envelopes if e.manufacturer == "Bobcat/Doosan"]
+    R.check("a Doosan record now DOES produce a range",
+            doo, "records are what authorise it; see the 2026-12-16 ruling")
+    R.check("and the range is scoped to the serial's prefix",
+            doo and doo[0].scope == "L7", f"scope {doo[0].scope if doo else None!r}")
+    R.check("the Doosan record is no longer reported as unplaceable",
+            not any(r.serial == "L7-00116" for r in derived.unplaceable))
     R.check("the unknown part number is reported as unlinked",
             any(r.part_number == "174-NOT-A-REAL-KIT" for r in derived.unlinked))
 

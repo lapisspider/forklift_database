@@ -317,13 +317,14 @@ longer disagree with its own documented row:
 
 ### Serial comparability (`app/serials.py`)
 
-**A serial comparison is refused unless the scheme is known to be ordered.**
+**A serial comparison is refused unless the scheme can place the serial.**
 `in_range()` returns `None` for "cannot say", which is a different answer from
-`False`, and callers must treat it as such. Three real cases produce it:
+`False`, and callers must treat it as such. Two things produce it — a serial
+that does not fit its OEM's shape, and a comparison across scopes — and the
+third bullet below is the OEM that used to:
 
-- **Bobcat/Doosan is `UNORDERED`** — batch-allocated, so a higher sequence can
-  predate a lower one. `serial >= 10231` is meaningless there; exact matching
-  only, never a range.
+- **Bobcat/Doosan is `BATCHED`** — batch-allocated, so a higher sequence can
+  predate a lower one, **and ranged anyway**. See the ruling below.
 - **Hyster/Yale sequences count only within their 4-char prefix**, which names
   the design generation and model family. `01515` under `G004` has no
   relationship to `01515` under `H177`, so every point carries a scope and
@@ -335,7 +336,49 @@ longer disagree with its own documented row:
 
 Only `CAT/Mitsubishi`, `Hyster` and `Yale` are `ORDERED`. Adding an OEM means
 evidence — a documented serial structure, or a range SSC already relies on — not
-inference.
+inference. `UNORDERED` is now unused and kept deliberately: the next OEM that
+turns out to be batch-allocated should land there and be argued about, not be
+quietly forced into `ORDERED`.
+
+#### Doosan is ranged from records, not from build order
+
+**User's ruling, 2026-12-16**, made with the figures below in hand. Doosan's
+numbering still is **not** chronological — the code must keep saying so, which
+is why the scheme is `BATCHED` and never `ORDERED`. What changed is that SSC
+ranges it anyway, because a derived range here rests on *confirmed order
+records* rather than on an assumption about build order. The endpoints are
+facts; SSC accepts the interpolation between them.
+
+Measured in our own reference data (`doosan_year_serials`, 1342 rows): of 1111
+adjacent sequence pairs within a prefix, **7 (0.6%)** have the higher number on
+the older truck. Two are same-prefix and same-model, so there is no confound:
+
+| | |
+|---|---|
+| `21-00004` is 1995 | `21-00010` is 1994 — both D35S |
+| `KP-00143` is 2007 | `KP-00204` is 2006 — both G25E-3DF |
+
+That 0.6% is the known, accepted cost: an interior serial on the wrong side of
+a batch boundary reads as `confirmed`, and the tool gives no sign. The trade was
+made with the number in hand, and the alternative on offer — a visible
+`unconfirmed` for any interior serial — was declined.
+
+What a Doosan range claims is *"kits were supplied across this span"*, never
+*"these trucks were built in this order"*. Two things keep that honest:
+
+- **Scoped by prefix.** `serial_point` reads `FA00251` as prefix `FA` +
+  sequence 251, exactly as Hyster/Yale are scoped. A sequence under `FA` says
+  nothing about one under `KP`, so a range on one prefix refuses a serial
+  carrying another. Ranging a batch-allocated OEM was the ruling; comparing
+  across allocations was not.
+- **The cutoff rule still applies.** If a Doosan kit sheet ever states a serial
+  bound, records clamp to it like CAT's.
+
+**This is latent today.** All 7 Doosan `kit_fitment` rows are `always`, so every
+Doosan kit confirms on model alone and the observed ranges decide nothing — they
+are built, prefix-scoped, and shown on the kit page as evidence of what was
+supplied, but the `always` rule is what returns `confirmed`. They begin to
+discriminate the moment a Doosan kit gets a documented `range`.
 
 ### Reading a serial caveat off a kit sheet
 
@@ -414,9 +457,11 @@ evidence that the kit does not fit there — it is evidence nobody has ordered o
 yet. (Clamping to a documented cutoff is not narrowing: it is declining to
 widen past a bound the sheet states. See the cutoff ruling above.)
 
-**It never ranges an unordered scheme.** Doosan records produce no range at all.
-They are still recorded, and the lookup matches them by **exact serial**, which
-is stronger evidence than any range and needs no scheme at all.
+**It ranges every scheme that can place a serial**, which since 2026-12-16
+includes Doosan (`BATCHED` — see the ruling under Serial comparability). An OEM
+with no scheme on file still produces no range: Toyota, Crown and Raymond
+records are recorded and matched by **exact serial**, which is stronger
+evidence than any range and needs no scheme at all.
 
 Observed rows are rebuilt from scratch on every pass (`origin='observed'` and
 `confirmed_by='derive'` is the pass's own territory) — they are derived data, and
@@ -444,8 +489,9 @@ returns a verdict per rule. The three are kept apart on purpose:
 - `confirmed` — a rule names the model and the serial falls inside it.
 - `excluded` — a rule names the model and the serial falls **outside** it. Shown,
   not dropped: it is the reason the other kit is the right one.
-- `unconfirmed` — the serial cannot be placed. Unordered OEM, unreadable serial,
-  a `pattern` condition, or no serial given. Never shown as a fit, never as a miss.
+- `unconfirmed` — the serial cannot be placed. No scheme on file for the OEM,
+  an unreadable serial, a `pattern` condition, or no serial given. Never shown
+  as a fit, never as a miss.
 
 An **empty** list means no rule names the model at all, which is different from
 "no kit fits it", and the caller must say so in those words.
@@ -514,18 +560,18 @@ read as a Doosan serial — be careful changing it.
 .venv/Scripts/python.exe tests/stress_lookup.py
 ```
 
-868 checks. Free by design: it monkeypatches every Tavily method and the
+876 checks. Free by design: it monkeypatches every Tavily method and the
 Anthropic client with a blocker, and **asserts on the spend log rather than on a raised
 exception**, because `web_identify` wraps searches in a broad `except Exception` that
 would swallow the probe. `--online` adds 26 live checks and does cost money. `-v` for detail.
 
-Section 16 is serial comparability (`tests/test_serials.py`, 41 checks, pure
+Section 16 is serial comparability (`tests/test_serials.py`, 48 checks, pure
 string work) and section 17 is kit fitment (`tests/test_kit_fitment.py`,
 43 checks). Section 17 **does read the database** — it checks the rows
 `migrate_kit_fitment.py` wrote, not a fixture, because the thing most likely
 to be wrong is the reading of a kit sheet rather than the comparison code.
 Section 18 is order-record intake and range derivation
-(`tests/test_serial_intake.py`, 62 checks), which builds its OWN database
+(`tests/test_serial_intake.py`, 63 checks), which builds its OWN database
 in a temp file and never touches `data/forklifts.db` — its cases need
 customer names and order references, and inventing those in the real
 database would leave fabricated orders sitting next to real ones with

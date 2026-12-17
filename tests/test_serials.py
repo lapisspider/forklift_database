@@ -28,9 +28,18 @@ def run(R) -> None:
     R.check("CAT/Mitsubishi is ordered", S.scheme_is_ordered("CAT/Mitsubishi"))
     R.check("Hyster is ordered", S.scheme_is_ordered("Hyster"))
     R.check("Yale is ordered", S.scheme_is_ordered("Yale"))
-    # Batch-allocated: a higher number can be an older truck (CLAUDE.md).
-    R.check("Doosan is NOT ordered", not S.scheme_is_ordered("Bobcat/Doosan"),
-            "Doosan sequences are batch-allocated; ranging them is wrong")
+    # Doosan is batch-allocated -- a higher number can be an older truck, and
+    # our own reference data shows 7 such inversions in 1111 adjacent pairs.
+    # It is ranged anyway (user's ruling, 2026-12-16, made with that figure in
+    # hand): a derived range here rests on confirmed order records, not on
+    # build order. The scheme is still NOT chronological, and the code must
+    # keep saying so -- `BATCHED`, never `ORDERED`.
+    R.check("Doosan is marked batched, not ordered",
+            S.scheme("Bobcat/Doosan") == S.BATCHED,
+            f"got {S.scheme('Bobcat/Doosan')}")
+    R.check("and batched serials may be ranged",
+            S.scheme_is_ordered("Bobcat/Doosan"),
+            "records are what authorise the range here")
     for oem in ("Toyota", "Crown", "Heli", "Linde", None):
         R.check(f"{oem} has no scheme on file", not S.scheme_is_ordered(oem))
 
@@ -50,7 +59,8 @@ def run(R) -> None:
     for oem, ser, why in (
         ("CAT/Mitsubishi", "ABC123", "not numeric on a numeric scheme"),
         ("Hyster", "nonsense", "does not fit the Hyster shape"),
-        ("Bobcat/Doosan", "L7-00116", "scheme is unordered"),
+        ("Bobcat/Doosan", "00116", "no prefix, so nothing to scope it to"),
+        ("Bobcat/Doosan", "ZZ123", "sequence too short for the Doosan shape"),
         ("Toyota", "12345", "no scheme on file"),
         ("CAT/Mitsubishi", "", "empty"),
         ("CAT/Mitsubishi", None, "missing"),
@@ -68,9 +78,26 @@ def run(R) -> None:
         R.check(f"serial {ser} in MCA2 open range -> {not in_mca1}",
                 got2 is (not in_mca1), f"got {got2!r}")
 
+    # --- Doosan places, scoped by its prefix -------------------------------
+    p = S.serial_point("Bobcat/Doosan", "FA00251")
+    R.check("a Doosan serial places on its prefix",
+            p is not None and p.scope == "FA" and p.sequence == 251, f"got {p}")
+    R.check("and the separator spelling does not matter",
+            S.serial_point("Bobcat/Doosan", "l7 00116")
+            == S.serial_point("Bobcat/Doosan", "L7-00116"))
+    R.check("a Doosan serial inside a range on its own prefix matches",
+            S.in_range("Bobcat/Doosan", "FA00300", 251, 388, scope="FA") is True)
+    R.check("and outside it does not",
+            S.in_range("Bobcat/Doosan", "FA00500", 251, 388, scope="FA") is False)
+    # The ruling permits ranging a batch-allocated OEM. It does not permit
+    # comparing across prefixes -- FA and KP are different allocations and a
+    # sequence in one says nothing about the other.
+    R.check("a Doosan range refuses a serial from another prefix",
+            S.in_range("Bobcat/Doosan", "KP00300", 251, 388, scope="FA") is None)
+
     # --- None is not False -------------------------------------------------
     doosan = S.in_range("Bobcat/Doosan", "00116", 1, 10230)
-    R.check("a Doosan range answers None, not False",
+    R.check("an unplaceable Doosan serial answers None, not False",
             doosan is None, f"got {doosan!r} -- False would read as 'this kit does not fit'")
     unknown = S.in_range("Toyota", "12345", 1, 10230)
     R.check("an unknown scheme answers None, not False", unknown is None, f"got {unknown!r}")
@@ -96,8 +123,10 @@ def run(R) -> None:
     R.check("open bottom excludes above", S.in_range("CAT/Mitsubishi", "99999", None, 10230) is False)
 
     # --- the UI sentence ---------------------------------------------------
-    R.check("Doosan explains batch allocation",
-            "batch" in S.explain("Bobcat/Doosan").lower())
+    R.check("a bad Doosan serial is explained by its shape, not the OEM",
+            "prefix" in S.explain("Bobcat/Doosan").lower()
+            and "sequence" in S.explain("Bobcat/Doosan").lower(),
+            S.explain("Bobcat/Doosan"))
     R.check("an unknown OEM explains itself",
             "no serial-number scheme" in S.explain("Toyota").lower())
 
